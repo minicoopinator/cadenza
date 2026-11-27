@@ -1,4 +1,4 @@
-import { Download, Mic2, Search, Trash2, Undo2 } from "lucide-react";
+import { Download, Mic2, Search, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import clsx from "clsx";
@@ -19,6 +19,14 @@ const MODES: { id: LyricsMode; label: string; hint: string }[] = [
   { id: "lrc", label: ".lrc file", hint: "Works for every format" },
 ];
 
+const SELECTION_KEY = "__lyrics_selection__";
+
+interface ImportTarget {
+  key: string;
+  label: string;
+  rows: TagRow[];
+}
+
 export function LyricsPage() {
   const { card, tagRows, tagsLoading, loadTags, invalidate } = useStore();
   const [states, setStates] = useState<Record<string, LyricsState>>({});
@@ -32,8 +40,7 @@ export function LyricsPage() {
   const [mode, setMode] = useState<LyricsMode>("both");
   const [saving, setSaving] = useState(false);
   const [fetching, setFetching] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [confirmAlbum, setConfirmAlbum] = useState<RowGroup<TagRow> | null>(null);
+  const [confirmImport, setConfirmImport] = useState<ImportTarget | null>(null);
   const [importing, setImporting] = useState<Set<string>>(new Set());
   const [importProgress, setImportProgress] = useState("");
   const [importRequest, setImportRequest] = useState<number | null>(null);
@@ -62,6 +69,14 @@ export function LyricsPage() {
       rows: group.tracks,
     };
   }), [albumGroups, states]);
+
+  const selectedRows = useMemo(() => (tagRows ?? []).filter((row) => selected.has(row.path)), [tagRows, selected]);
+  const selectedAlbumCount = useMemo(() => groupByAlbum(selectedRows).length, [selectedRows]);
+  const selectionTarget = useMemo<ImportTarget | null>(() => selectedRows.length ? {
+    key: SELECTION_KEY,
+    label: `${selectedRows.length} selected track${selectedRows.length === 1 ? "" : "s"}`,
+    rows: selectedRows,
+  } : null, [selectedRows]);
 
   const one = selected.size === 1 ? [...selected][0] : null;
   useEffect(() => {
@@ -127,13 +142,13 @@ export function LyricsPage() {
     }
   };
 
-  const importAlbum = async (group: RowGroup<TagRow>) => {
-    if (!card) return;
-    setConfirmAlbum(null);
-    setImporting((current) => new Set(current).add(group.key));
-    setImportProgress("Starting…");
+  const runImport = async (target: ImportTarget) => {
+    if (!card || !target.rows.length) return;
+    setConfirmImport(null);
+    setImporting((current) => new Set(current).add(target.key));
+    setImportProgress(`Looking up ${target.rows.length} track${target.rows.length === 1 ? "" : "s"}…`);
     try {
-      const tracks: LyricsImportTrack[] = group.rows.map((row) => ({
+      const tracks: LyricsImportTrack[] = target.rows.map((row) => ({
         path: row.path, title: row.tags.title,
         artist: row.tags.artist || row.tags.albumartist, album: row.tags.album,
       }));
@@ -146,7 +161,7 @@ export function LyricsPage() {
         report.instrumental ? `${report.instrumental} instrumental` : "",
       ].filter(Boolean).join(", ");
       if (report.applied) {
-        toast.success(`Imported lyrics for ${group.rows[0]?.tags.album || "album"}`, {
+        toast.success(`Imported lyrics for ${target.label}`, {
           description: `${details || `${report.applied} saved`}. Backed up first.`,
           action: { label: "Undo", onClick: () => void undo() },
         });
@@ -158,7 +173,7 @@ export function LyricsPage() {
       if ((e as { code?: string }).code === "cancelled") toast.info("Lyrics import cancelled");
       else toast.error((e as Error).message);
     } finally {
-      setImporting((current) => { const next = new Set(current); next.delete(group.key); return next; });
+      setImporting((current) => { const next = new Set(current); next.delete(target.key); return next; });
       setImportRequest(null); setImportProgress("");
     }
   };
@@ -175,8 +190,8 @@ export function LyricsPage() {
     catch (e) { toast.error((e as Error).message); }
   };
 
-  const importButton = useCallback((group: RowGroup<TagRow>) => {
-    const busy = importing.has(group.key);
+  const importButton = useCallback((target: ImportTarget) => {
+    const busy = importing.has(target.key);
     const otherBusy = importing.size > 0 && !busy;
     return (
       <div className="flex shrink-0 items-center gap-1">
@@ -186,21 +201,25 @@ export function LyricsPage() {
         <Button size="sm" variant="subtle" loading={busy} disabled={otherBusy}
           icon={!busy ? <Download className="size-3.5" /> : undefined}
           title="Look up lyrics for every track on this album at LRCLIB"
-          onClick={(e) => { e.stopPropagation(); setConfirmAlbum(group); }}>
+          onClick={(e) => { e.stopPropagation(); setConfirmImport(target); }}>
           {busy ? "Importing lyrics…" : "Import lyrics"}
         </Button>
       </div>
     );
   }, [importing, importRequest, cancelImport]);
 
-  const renderGroup = useCallback((group: RowGroup<TagRow>) => importButton(group), [importButton]);
+  const renderGroup = useCallback((group: RowGroup<TagRow>) => importButton({
+    key: group.key,
+    label: group.rows[0]?.tags.album || "this album",
+    rows: group.rows,
+  }), [importButton]);
 
   const gridAlbums = useMemo(() => albumGroups.map((group) => {
     const withLyrics = group.tracks.filter((row) => {
       const state = states[row.path];
       return state !== undefined && state !== "none";
     }).length;
-    const rowGroup: RowGroup<TagRow> = { key: group.key, label: group.album, rows: group.tracks };
+    const target: ImportTarget = { key: group.key, label: group.album, rows: group.tracks };
     return {
       key: group.key,
       title: group.album,
@@ -210,7 +229,7 @@ export function LyricsPage() {
       badge: <span className={clsx(withLyrics === group.tracks.length ? "text-good" : "text-muted")}>
         {withLyrics}/{group.tracks.length} with lyrics
       </span>,
-      actions: importButton(rowGroup),
+      actions: importButton(target),
     };
   }), [albumGroups, states, covers, importButton]);
 
@@ -268,26 +287,46 @@ export function LyricsPage() {
                 empty={<Empty icon={<Mic2 className="size-6" />} title="No music found" />}
               />
             )}
-        <div className="mt-3 text-[12px] text-faint">The player doesn't display lyrics yet — they're stored in standard places so they'll show up once it can.</div>
+        <div className="mt-3 text-[12px] text-faint">
+          Click <strong>+</strong> on an album to select it (or several), then use <strong>Import lyrics</strong> in the sidebar.
+          The player doesn't display lyrics yet — they're stored in standard places so they'll show up once it can.
+        </div>
       </Glass>
 
       <Glass className="flex w-[440px] shrink-0 flex-col">
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-5">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-[15px] font-semibold">{one ? (info ? "Lyrics" : "Loading…") : "Edit lyrics"}</h2>
+            <h2 className="text-[15px] font-semibold">{one ? (info ? "Lyrics" : "Loading…") : selected.size > 1 ? "Import lyrics" : "Edit lyrics"}</h2>
             <div className="flex items-center gap-2">
               {one && info && (
                 <Button size="sm" variant="subtle" loading={fetching} icon={<Download className="size-3.5" />} onClick={() => void fetchOnline()}>
                   Fetch LRCLIB
                 </Button>
               )}
-              <span className="text-[12px] text-muted">{selected.size === 0 ? "Select a track" : selected.size > 1 ? `${selected.size} tracks` : `${lines} line${lines === 1 ? "" : "s"}`}</span>
+              <span className="text-[12px] text-muted">{selected.size === 0 ? "Select a track" : selected.size > 1 ? `${selected.size} tracks · ${selectedAlbumCount} album${selectedAlbumCount === 1 ? "" : "s"}` : `${lines} line${lines === 1 ? "" : "s"}`}</span>
             </div>
           </div>
           {selected.size > 1 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-[13px] text-muted">
-              <p>Select a single track to edit its lyrics.<br />With several selected you can remove their lyrics.</p>
-              <Button variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setConfirmClear(true)}>Remove lyrics from {selected.size} tracks</Button>
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 px-1 text-center text-[13px] text-muted">
+              <div>
+                <p className="font-medium text-text">Bulk import lyrics</p>
+                <p className="mt-1">
+                  {selected.size} track{selected.size === 1 ? "" : "s"} from {selectedAlbumCount} album{selectedAlbumCount === 1 ? "" : "s"} selected.
+                  Look them all up on LRCLIB and save the matches in one undoable operation.
+                </p>
+              </div>
+              {selectionTarget && (importing.has(SELECTION_KEY) && importRequest !== null ? (
+                <Button variant="subtle" onClick={() => void cancelImport()}>Cancel import</Button>
+              ) : (
+                <Button variant="primary" icon={<Download className="size-4" />} disabled={importing.size > 0}
+                  onClick={() => setConfirmImport(selectionTarget)}>
+                  Import lyrics for {selected.size} tracks
+                </Button>
+              ))}
+              <p className="max-w-[330px] text-[11.5px] text-faint">
+                Uses the current save mode (<strong>{MODES.find((m) => m.id === mode)?.label}</strong>).
+                Track metadata is sent to lrclib.net. Existing lyrics are backed up and can be undone.
+              </p>
             </div>
           ) : (
             <>
@@ -318,15 +357,10 @@ export function LyricsPage() {
         </div>
       </Glass>
 
-      <ConfirmDialog open={confirmClear} onOpenChange={setConfirmClear} danger confirm="Remove"
-        title={`Remove lyrics from ${selected.size} tracks?`}
-        body={<>Lyrics are removed from the {mode === "lrc" ? ".lrc files" : mode === "embed" ? "tags" : "tags and .lrc files"}. Originals are backed up and can be undone.</>}
-        onConfirm={() => void run(Object.fromEntries([...selected].map((p) => [p, ""])), "Removed lyrics")} />
-
-      <ConfirmDialog open={confirmAlbum !== null} onOpenChange={(open) => { if (!open) setConfirmAlbum(null); }} confirm="Import lyrics"
-        title={`Import lyrics for ${confirmAlbum?.rows[0]?.tags.album || "this album"}?`}
-        body={<>Looks up all {confirmAlbum?.rows.length ?? 0} tracks on LRCLIB and saves synced or plain lyrics using the current mode (<strong>{MODES.find((m) => m.id === mode)?.label}</strong>). Track metadata is sent to lrclib.net. Existing lyrics are replaced, but originals are backed up and can be undone.</>}
-        onConfirm={() => { if (confirmAlbum) void importAlbum(confirmAlbum); }} />
+      <ConfirmDialog open={confirmImport !== null} onOpenChange={(open) => { if (!open) setConfirmImport(null); }} confirm="Import lyrics"
+        title={`Import lyrics for ${confirmImport?.label ?? "these tracks"}?`}
+        body={<>Looks up all {confirmImport?.rows.length ?? 0} tracks on LRCLIB and saves synced or plain lyrics using the current mode (<strong>{MODES.find((m) => m.id === mode)?.label}</strong>). Track metadata is sent to lrclib.net. Existing lyrics are replaced, but originals are backed up and can be undone.</>}
+        onConfirm={() => { if (confirmImport) void runImport(confirmImport); }} />
     </div>
   );
 }

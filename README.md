@@ -22,7 +22,9 @@ Contents: [Features](#features) · [User guide](#user-guide) · [Planned feature
 `library.db` (artists, albums, tracks, genres, playlists), `covers.bin` (128×128 and 64×64
 RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan).
 - Uses NeoPod's own tools, vendored unchanged (GPL-3.0, commit `783d749`), so output matches the
-  firmware byte for byte.
+  firmware byte for byte. That firmware uses EMDB v3 with card-relative track paths. Notes that
+  describe EMDB v4 with audiobook fields refer to a different firmware generation and are not the
+  format this app targets.
 - **Dry run** shows what would be written without touching the card.
 - **Check** tells you whether the player would rescan (does the stored fingerprint still match?).
 - **Incremental**: tags are cached per file and cover renders per image, so a rebuild after a
@@ -59,13 +61,14 @@ RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan
   song, or both. `.lrc` works for every format; embedding for MP3, FLAC and M4A.
 - Tracks are grouped by album (in track order); each album shows its track count and how many
   tracks have lyrics. Switch between a grouped list and an album grid with cover thumbnails
-  (**Grid** cycles between 3 and 4 columns), and remove lyrics from many tracks at once.
+  (**Grid** cycles between 3 and 4 columns). Click the **+** on an album to select it, select
+  several albums, then use **Import lyrics** in the sidebar to look them all up at once.
 - Backed up and undoable like tag edits.
 - **Fetch from LRCLIB** using the track's tags and duration; the result is shown for review before
   you save it. This is opt-in and sends metadata to lrclib.net.
-- **Import lyrics** looks up every track on an album and saves the matches as one undoable
-  operation, with a progress line and Cancel while it runs. Tracks with no match or a failed
-  lookup are left untouched and reported afterwards.
+- **Import lyrics** looks up every selected track (one album or many) and saves the matches as one
+  undoable operation, with a progress line and Cancel while it runs. Tracks with no match or a
+  failed lookup are left untouched and reported afterwards.
 - **The player firmware doesn't display lyrics yet** (`.lrc` is "todo" on NeoPod's roadmap).
   Lyrics are stored in standard places so they work once it does, and in other players now.
 
@@ -159,9 +162,11 @@ and cover in one go.
 3. Choose where to save: **Both**, **Embedded**, or **.lrc file**.
 4. Press **Save lyrics**. Use **Undo** to revert.
 
-For a whole album, choose **Import lyrics** in its header. It fetches from LRCLIB using the
-selected save mode and shows a summary (saved / not found / skipped) when it finishes. Use **Undo**
-to revert the whole import. To strip lyrics, select several tracks and choose **Remove lyrics**.
+For a whole album, choose **Import lyrics** in its header. You can also click the **+** on one or
+more album cards (or select individual tracks) and use **Import lyrics** in the sidebar to import
+every selected track in one operation. It fetches from LRCLIB using the selected save mode and
+shows a summary (saved / not found / skipped) when it finishes. Use **Undo** to revert the whole
+import. To clear lyrics for one track, open it, empty the text box and save.
 
 ### Cleanup
 
