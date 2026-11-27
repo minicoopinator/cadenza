@@ -4,6 +4,14 @@ import sys
 from . import __version__, core
 
 
+def _fingerprint_args(sp):
+    sp.add_argument("--firmware-version",
+                    help="version string in scan.bin (default: keep the card's version, "
+                         "or NeoPod v1.8.2 for a new card)")
+    sp.add_argument("--scope", choices=("full", "audiobook-only"), default="full",
+                    help="which folders the player fingerprint includes")
+
+
 def human(size):
     if size is None:
         return "missing"
@@ -30,13 +38,16 @@ def cmd_sync(args):
     report = core.build(args.card, library=not args.covers_only, covers=not args.no_covers,
                         fingerprint=not args.no_fingerprint, dry_run=args.dry_run,
                         allow_unmounted=args.allow_folder, progress=print,
-                        use_cache=not args.no_cache, rebuild_cache=args.rebuild_cache)
+                        use_cache=not args.no_cache, rebuild_cache=args.rebuild_cache,
+                        firmware_version=args.firmware_version, scope=args.scope)
     if report.cache_stats:
         c = report.cache_stats
         print(f"\nCache: {c['tracks_reused']} tracks reused, {c['tracks_read']} read; "
               f"{c['covers_reused']} covers reused, {c['covers_rendered']} rendered")
+    extra = f", {report.chapters} chapters" if report.chapters else ""
     print(f"\n{report.tracks} tracks, {report.albums} albums, {report.artists} artists, "
-          f"{report.playlists} playlists, {report.covers} covers in {report.seconds:.1f} s")
+          f"{report.playlists} playlists, {report.covers} covers{extra} "
+          f"in {report.seconds:.1f} s")
     if report.playlist_problems:
         for name, count in report.playlist_problems.items():
             print(f"  playlist '{name}': {count} entries not found")
@@ -50,7 +61,8 @@ def cmd_sync(args):
 
 
 def cmd_check(args):
-    matches, computed, stored = core.check_fingerprint(args.card)
+    matches, computed, stored = core.check_fingerprint(
+        args.card, scope=args.scope, firmware_version=args.firmware_version)
     print("Match: the player will not rescan." if matches else
           "No match: the player will rescan (or the card has no fingerprint yet).")
     return 0 if matches else 1
@@ -167,9 +179,11 @@ def parser():
     s.add_argument("--rebuild-cache", action="store_true", help="discard the cache first")
     s.add_argument("--allow-folder", action="store_true",
                    help="allow a plain folder (testing); normally the card root is required")
+    _fingerprint_args(s)
     s.set_defaults(func=cmd_sync)
     s = sub.add_parser("check", help="does the card's fingerprint match this computer's?")
     s.add_argument("card")
+    _fingerprint_args(s)
     s.set_defaults(func=cmd_check)
     def selectors(sp):
         sp.add_argument("card")
@@ -183,9 +197,9 @@ def parser():
     sp.set_defaults(func=cmd_tags_show)
     sp = tg.add_parser("set", help="edit tags on matching tracks (backed up, verified)")
     selectors(sp)
-    from .editor import FIELDS
+    from .editor import FIELD_LABELS, FIELDS
     for name in FIELDS:
-        sp.add_argument(f"--{name}")
+        sp.add_argument(f"--{name.replace('_', '-')}", dest=name, help=FIELD_LABELS[name])
     sp.set_defaults(func=cmd_tags_set)
     sp = sub.add_parser("cover", help="set album art on matching tracks")
     sp = sp.add_subparsers(dest="action", required=True).add_parser("set")

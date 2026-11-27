@@ -149,6 +149,8 @@ export interface BuildOptions {
   use_cache: boolean;
   rebuild_cache?: boolean;
   allow_folder: boolean;
+  firmware_version?: string;
+  scope?: 0 | 1;
 }
 
 export const core = {
@@ -163,7 +165,10 @@ export const core = {
   unmountCard: (device: string) => call<{ device: string; unmounted: boolean }>("unmount_card", { device }),
   repairCard: (device: string) =>
     call<{ device: string; fstype: string; repaired: boolean; mountpoint: string; output: string }>("repair_card", { device }),
-  checkFingerprint: (path: string) => call<{ matches: boolean; has_stored: boolean }>("check_fingerprint", { path }),
+  checkFingerprint: (path: string, scope: 0 | 1 = 0, firmwareVersion?: string) =>
+    call<{ matches: boolean; has_stored: boolean }>("check_fingerprint", {
+      path, scope, ...(firmwareVersion ? { firmware_version: firmwareVersion } : {}),
+    }),
   build: (options: BuildOptions, onProgress: Progress, onRequest?: RequestId) =>
     call<BuildReport>("build", options, onProgress, onRequest),
   cancel: (id: number) => call<{ cancelled: boolean }>("cancel", { id }),

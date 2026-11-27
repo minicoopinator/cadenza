@@ -18,20 +18,35 @@ Contents: [Features](#features) · [User guide](#user-guide) · [Planned feature
 
 ### Current
 
-**Build** — creates the three files the player reads from the card's `.echo` folder:
-`library.db` (artists, albums, tracks, genres, playlists), `covers.bin` (128×128 and 64×64
-RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan).
-- Uses NeoPod's own tools, vendored unchanged (GPL-3.0, commit `783d749`), so output matches the
-  firmware byte for byte. That firmware uses EMDB v3 with card-relative track paths. Notes that
-  describe EMDB v4 with audiobook fields refer to a different firmware generation and are not the
-  format this app targets.
+**Build** — creates the three files the player reads from the card's `.echo` folder,
+plus an optional chapter sidecar: `library.db` (artists, albums, tracks, genres,
+playlists), `covers.bin` (128×128 and 64×64 RGB565 art), `scan.bin` (a fingerprint that
+lets the player skip its own scan) and `chapters.bin` (embedded audiobook chapters, for
+future firmware).
+- Uses NeoPod's own tools, vendored from the v4 firmware (GPL-3.0), so output matches the player:
+  EMDB v4 track records are 34 bytes and carry narrator, series, series part and volume. Those
+  fields are read from ID3, MP4, APE, ASF and Vorbis comments, so the player's narrator and series
+  shelves work for audiobooks and podcasts.
+- Top-level `Audiobooks`, `Audiobook`, `Podcasts` and `Podcast` folders are indexed separately from
+  music, matching the firmware's voice shelves. `Spoken` and `Books` are additionally included in
+  the audiobook-only fingerprint scope.
+- `scan.bin` is the firmware's 36-byte `MESC` record: fingerprint, firmware version string and a
+  scope byte (full card or audiobook folders only). The card's existing version is kept; new cards
+  use `NeoPod v1.8.2`. Both the version and scope can be set in **Advanced** or on the command line.
+- `covers.bin` uses the stamped EMCV layout validated by the firmware reader (16-byte header,
+  8-byte entries, 4-byte stamps, 40,960-byte art records).
+- Embedded `chpl` chapter markers in `.m4a` and `.m4b` files are indexed and written to
+  `.echo/chapters.bin` (EMCH v1), keyed by EMDB track index. `.m4b` files are indexed too.
+  **Current firmware ignores this file** and still treats each track in a book folder as one
+  chapter; see [the firmware handoff](docs/firmware-m4a-chapters-handoff.md) for the reader
+  and playback plan. Stale sidecars are removed when no embedded chapters are found.
 - **Dry run** shows what would be written without touching the card.
 - **Check** tells you whether the player would rescan (does the stored fingerprint still match?).
 - **Incremental**: tags are cached per file and cover renders per image, so a rebuild after a
   small change takes about a second instead of tens of seconds. Output is identical to an
   uncached build.
-- Reports tracks, albums, artists, playlists, covers, albums with no art, unreadable files and
-  playlist entries that don't resolve.
+- Reports tracks, albums, artists, playlists, covers, embedded chapters, albums with no art,
+  unreadable files and playlist entries that don't resolve.
 - Shows free space and warns about unsupported file systems.
 
 **Playlists and mixtapes** — build `.m3u8` playlists from *any* tracks.
@@ -41,14 +56,18 @@ RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan
 - Entries that point at missing files are flagged.
 
 **Tags & covers** — edit tags and album art for one track or many at once.
-- Fields: title, artist, album artist, album, genre, year, disc, track.
+- Fields: title, artist, album artist, album, genre, year, disc, track, plus narrator, series,
+  series part and volume for audiobooks and podcasts. Voice fields are written format-natively
+  (ID3 `TCOM`/`MVNM`/`MVIN`/`TPRO`, MP4, Vorbis, APE and ASF equivalents). ID3 `TPRO` is used for
+  volume because the firmware maps every `TXXX` frame to Title; the firmware itself does not read
+  volume, so it only appears in companion-built libraries.
 - Multi-select shows shared values and marks differing ones "multiple values"; only fields you
   change are written.
 - Cover art: drop or choose an image. A **device view** shows exactly what the player will
   display (centre-cropped, dithered to RGB565). Embed in the files, write `cover.jpg` into each
   album folder, or both.
-- Formats: MP3, FLAC, M4A for tags and embedded art. Ogg/Opus tags can be edited but art must go
-  in a folder cover.
+- Formats: MP3, FLAC, M4A/M4B for tags and embedded art. Ogg, WMA and APE tags can also be edited,
+  but art must go in a folder cover.
 - Switch between a folder list and an album grid with cover thumbnails; the **Grid** button cycles
   between 3 and 4 columns. Track selections contain only tracks — selecting a range never adds the
   artist/album folder rows.
@@ -93,8 +112,8 @@ RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan
 
 ### Limits to know about
 
-- Not tested on real hardware yet; format parity depends on the vendored NeoPod commit (if the
-  firmware's library version changes, the three tools must be re-vendored).
+- Not tested on real hardware yet; format parity follows the v4 firmware sources (if the library
+  version, fingerprint record or cover layout changes, the vendored tools must be updated again).
 - Lyrics, Cleanup and the Tauri-specific parts (native dialogs, drag-drop, window effects) have
   only been exercised in a browser against the real core, not inside the packaged app.
 - Windows and macOS builds haven't been made yet.
@@ -122,11 +141,15 @@ after a Build.
    even needed.
 4. Click **Build library**. Progress appears in **Activity**.
 5. Read the report: albums without art and unreadable files are the things worth fixing, using
-   Tags & covers.
+   Tags & covers. A **Chapters** count means `chapters.bin` was written for future firmware;
+   today's player still plays one chapter per track.
 6. Eject the card safely and put it in the player.
 
-*Advanced* holds the cache options (ignore or rebuild it) and **Plain folder**, which lets you
-build into an ordinary folder for testing. Don't use it on a real card.
+*Advanced* holds the cache options (ignore or rebuild it), **Plain folder** (build into an
+ordinary folder for testing — don't use it on a real card), and the `scan.bin` version and scope.
+Leave **Firmware version** blank to keep the version already on the card; a new card uses
+`NeoPod v1.8.2`. **Fingerprint scope** is normally **Full card**; choose **Audiobook folders only**
+only if the player is configured for that scope.
 
 ### Playlists and mixtapes
 
@@ -209,7 +232,12 @@ features.
   spellings, unreadable files (review list, no automatic removal).
 - **Smart playlists:** rules such as "recently added", "genre is Jazz and year before 1980",
   "no lyrics yet", regenerated at Build.
-- **Audiobook and podcast fields** (type, series, bookmarks) to match the firmware's shelves.
+- **Editing audiobook/podcast type or bookmarks** in the app. Narrator, series, series part and
+  volume are editable and indexed in the v4 library; content type is derived from the top-level
+  folder and shown read-only. Bookmarks remain firmware-managed.
+- **Firmware support for `chapters.bin`:** the companion already parses embedded M4A/M4B chapters,
+  but the player still treats each track in a book folder as one chapter. The reader and playback
+  plan is in [docs/firmware-m4a-chapters-handoff.md](docs/firmware-m4a-chapters-handoff.md).
 
 ### Online helpers (opt-in, since they send metadata out)
 - **Cover search** from MusicBrainz / Cover Art Archive, with preview before applying.
@@ -226,6 +254,9 @@ features.
 ### Firmware-side (separate project)
 - **Lyrics display** on the player (`.lrc` reader and screen layout). This is what makes the
   Lyrics page pay off on the device.
+- **M4A voice tags and embedded chapters** — see
+  [docs/firmware-m4a-chapters-handoff.md](docs/firmware-m4a-chapters-handoff.md). The companion
+  side is done; the firmware agent needs the MP4 atom mappings and the `chapters.bin` reader.
 
 ### App polish
 - Settings page (backup location, cache size and clearing, reduce-transparency option).
@@ -244,7 +275,7 @@ The same core is available without the app:
 
 ```
 python -m neopod_companion inspect E:\
-python -m neopod_companion sync E:\             # library.db + covers.bin + scan.bin
+python -m neopod_companion sync E:\             # library.db + covers.bin + scan.bin (+ chapters.bin)
 python -m neopod_companion sync E:\ --no-cache  # ignore the cache (--rebuild-cache discards it)
 python -m neopod_companion check E:\            # will the player rescan?
 
@@ -258,7 +289,9 @@ python -m neopod_companion undo                 # undo the last edit
 ```
 
 `sync` also takes `--dry-run`, `--no-covers`, `--covers-only`, `--no-fingerprint` and
-`--allow-folder` (plain folders, testing only).
+`--allow-folder` (plain folders, testing only). `sync` and `check` both accept
+`--firmware-version` (default: keep the card's version, or `NeoPod v1.8.2` for a new card) and
+`--scope full|audiobook-only`.
 `python -m neopod_companion serve` runs the JSON-lines service the desktop app uses.
 
 ---
@@ -305,9 +338,10 @@ Before calling a build release-ready:
 
 ## How it works
 
-- **Core (Python):** build, cache, tag/cover/lyrics editing, playlists, cleanup, all in
-  `neopod_companion/`. NeoPod's `library_index.py`, `cover_export.py`, `echo_sync.py` and
-  `tag_skim.py` live unchanged in `neopod_companion/vendor/`.
+- **Core (Python):** build, cache, tag/cover/lyrics editing, MP4 chapter parsing, playlists,
+  cleanup, all in `neopod_companion/`. NeoPod's `library_index.py`, `cover_export.py`,
+  `echo_sync.py` and `tag_skim.py` are vendored in `neopod_companion/vendor/` (with the
+  companion's v4 voice-tag and `.m4b` extensions).
 - **Desktop shell (Tauri 2 + Rust):** starts the core as a sidecar and relays JSON-lines
   requests and progress events; adds native dialogs, drag-drop and window effects.
 - **Interface (React, TypeScript, Tailwind):** in `app/src/`.

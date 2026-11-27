@@ -441,6 +441,12 @@ class Window(QWidget):
         for s in (self.opt_library, self.opt_covers, self.opt_print, self.opt_cache,
                   self.opt_folder):
             o.addWidget(s)
+        self.firmware_version = QLineEdit()
+        self.firmware_version.setPlaceholderText("Firmware version (keep card version)")
+        o.addWidget(self.firmware_version)
+        self.fingerprint_scope = QComboBox()
+        self.fingerprint_scope.addItems(("Full card", "Audiobook folders only"))
+        o.addWidget(self.fingerprint_scope)
         o.addSpacing(8)
         self.build_button = QPushButton("Build library")
         self.build_button.setObjectName("primary")
@@ -650,6 +656,10 @@ class Window(QWidget):
         grid.addWidget(self.fields["date"], 4, 0)
         grid.addWidget(self.fields["discnumber"], 4, 1)
         grid.addWidget(self.fields["tracknumber"], 4, 2)
+        grid.addWidget(self.fields["narrator"], 5, 0, 1, 3)
+        grid.addWidget(self.fields["series"], 6, 0, 1, 3)
+        grid.addWidget(self.fields["series_part"], 7, 0)
+        grid.addWidget(self.fields["volume"], 7, 1)
         r.addLayout(grid)
         r.addSpacing(4)
         tiles = QHBoxLayout()
@@ -874,7 +884,9 @@ class Window(QWidget):
         options = dict(library=self.opt_library.isChecked(), covers=self.opt_covers.isChecked(),
                        fingerprint=self.opt_print.isChecked(), dry_run=dry_run is True,
                        allow_unmounted=self.opt_folder.isChecked(),
-                       use_cache=self.opt_cache.isChecked())
+                       use_cache=self.opt_cache.isChecked(),
+                       firmware_version=self.firmware_version.text().strip() or None,
+                       scope=self.fingerprint_scope.currentIndex())
 
         def done(report):
             if report.cache_stats:
@@ -882,9 +894,10 @@ class Window(QWidget):
                 self.log.appendPlainText(
                     f"Cache: {c['tracks_reused']} tracks reused, {c['tracks_read']} read · "
                     f"{c['covers_reused']} covers reused, {c['covers_rendered']} rendered")
+            chapters = f" · {report.chapters} chapters" if report.chapters else ""
             self.log.appendPlainText(
                 f"\n{report.tracks} tracks · {report.albums} albums · {report.artists} artists · "
-                f"{report.covers} covers · {report.seconds:.1f} s")
+                f"{report.covers} covers{chapters} · {report.seconds:.1f} s")
             for name, count in report.playlist_problems.items():
                 self.log.appendPlainText(f"Playlist '{name}': {count} entries not found")
             if not options["dry_run"]:
@@ -900,7 +913,9 @@ class Window(QWidget):
         def done(result):
             self.log.appendPlainText("Match: the player will not rescan." if result[0] else
                                      "No match: the player will rescan (or no fingerprint yet).")
-        self.run_task(lambda say: core.check_fingerprint(path), done)
+        self.run_task(lambda say: core.check_fingerprint(
+            path, scope=self.fingerprint_scope.currentIndex(),
+            firmware_version=self.firmware_version.text().strip() or None), done)
 
     def load_model(self, then):
         path = self.guard()

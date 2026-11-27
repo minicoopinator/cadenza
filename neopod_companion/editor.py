@@ -17,11 +17,18 @@ from .paths import PathEscape, safe_operation, safe_relative
 import cover_export
 import library_index
 
-FIELDS = ("title", "artist", "albumartist", "album", "genre", "date", "discnumber",
-          "tracknumber")
+BASE_FIELDS = ("title", "artist", "albumartist", "album", "genre", "date", "discnumber",
+               "tracknumber")
+VOICE_FIELDS = ("narrator", "series", "series_part", "volume")
+FIELDS = BASE_FIELDS + VOICE_FIELDS
 FIELD_LABELS = {"title": "Title", "artist": "Artist", "albumartist": "Album artist",
                 "album": "Album", "genre": "Genre", "date": "Year", "discnumber": "Disc",
-                "tracknumber": "Track"}
+                "tracknumber": "Track", "narrator": "Narrator", "series": "Series",
+                "series_part": "Series part", "volume": "Volume"}
+VOICE_ALIASES = {"narrator": ("narrator", "composer"),
+                 "series": ("series", "movementname", "mvnm"),
+                 "series_part": ("series-part", "seriespart", "mvin"),
+                 "volume": ("volume",)}
 EMBED_SUFFIXES = {".mp3", ".flac", ".m4a", ".mp4", ".m4b", ".aac"}
 FOLDER_COVER = "cover.jpg"
 MAX_COVER_SIDE = 1000
@@ -56,21 +63,42 @@ def _open_easy(path):
     return audio
 
 
+def _first_alias(values, keys):
+    for key in keys:
+        for value in values.get(key, []):
+            if str(value).strip():
+                return str(value).strip()
+    return ""
+
+
+def _read_all_tags(path):
+    """All editable fields, using the same tag keys the indexer understands."""
+    audio = _open_easy(path)
+    values = {}
+    for key in BASE_FIELDS:
+        try:
+            found = audio.tags.get(key) if audio.tags is not None else None
+        except Exception:
+            found = None
+        values[key] = str(found[0]) if found else ""
+    try:
+        from mutagen import File
+        full = File(path)
+        raw = library_index.normalized_tags(full) if full is not None else {}
+    except Exception:
+        raw = {}
+    for key in VOICE_FIELDS:
+        values[key] = _first_alias(raw, VOICE_ALIASES[key])
+    return values
+
+
 def read_tags(root, relative):
     """Plain strings for the editable fields (first value of each tag)."""
     try:
         audio_path, _ = safe_relative(root, relative, "track")
     except PathEscape as error:
         raise EditError(str(error)) from error
-    audio = _open_easy(audio_path)
-    values = {}
-    for key in FIELDS:
-        try:
-            found = audio.tags.get(key) if audio.tags is not None else None
-        except Exception:
-            found = None
-        values[key] = str(found[0]) if found else ""
-    return values
+    return _read_all_tags(audio_path)
 
 
 def scan_tracks(root):
@@ -201,11 +229,92 @@ def _embed_cover(audio_path, jpeg):
     audio.save()
 
 
+def _normalise_edit(key, value):
+    value = str(value).strip()
+    if key in ("series_part", "volume") and value:
+        try:
+            number = int(value)
+        except ValueError as error:
+            raise EditError(f"{FIELD_LABELS[key]} must be a whole number") from error
+        if not 0 <= number <= library_index.MAX_U16:
+            raise EditError(f"{FIELD_LABELS[key]} must be between 0 and {library_index.MAX_U16}")
+        return str(number)
+    return value
+
+
+def _write_voice_tags(path, edits):
+    """Write fields mutagen's easy interface doesn't know, in format-native frames."""
+    from mutagen import File
+    from mutagen.id3 import ID3, MVIN, MVNM, TCOM, TPRO
+    from mutagen.mp4 import MP4Tags
+    try:
+        audio = File(path)
+    except Exception as error:
+        raise EditError(f"can't read {path.name}: {error}") from error
+    if audio is None:
+        raise EditError(f"{path.name} isn't a supported audio file")
+    tags = audio.tags
+    if tags is None:
+        try:
+            audio.add_tags()
+        except Exception as error:
+            raise EditError(f"can't add tags to {path.name}: {error}") from error
+        tags = audio.tags
+    if isinstance(tags, ID3):
+        # The firmware maps every TXXX frame to Title, so keep volume in TPRO instead.
+        frames = {"narrator": TCOM, "series": MVNM, "series_part": MVIN, "volume": TPRO}
+        frame_ids = {"narrator": "TCOM", "series": "MVNM", "series_part": "MVIN",
+                     "volume": "TPRO"}
+        for key, value in edits.items():
+            frame_id = frame_ids[key]
+            if value == "":
+                if frame_id in tags:
+                    del tags[frame_id]
+            else:
+                tags.add(frames[key](encoding=3, text=[value]))
+        audio.save()
+        return
+    if isinstance(tags, MP4Tags):
+        names = {"narrator": "\xa9wrt", "series": "mvnm", "series_part": "mvin",
+                 "volume": "volm"}
+        for key, value in edits.items():
+            name = names[key]
+            if value == "":
+                if name in tags:
+                    del tags[name]
+            else:
+                tags[name] = [value]
+        audio.save()
+        return
+    from mutagen.apev2 import APEv2
+    from mutagen.asf import ASFUnicodeAttribute, ASFTags
+    if isinstance(tags, APEv2):
+        names = {"narrator": "Narrator", "series": "Series", "series_part": "Series-Part",
+                 "volume": "Volume"}
+        wrap = lambda value: value
+    elif isinstance(tags, ASFTags):
+        names = {"narrator": "Narrator", "series": "Series", "series_part": "WM/SeriesPart",
+                 "volume": "WM/Volume"}
+        wrap = ASFUnicodeAttribute
+    else:
+        names = {"narrator": "Narrator", "series": "Series", "series_part": "Series-Part",
+                 "volume": "Volume"}
+        wrap = lambda value: [value]
+    for key, value in edits.items():
+        name = names[key]
+        if value == "":
+            if name in tags:
+                del tags[name]
+        else:
+            tags[name] = wrap(value)
+    audio.save()
+
+
 def _verify(temp, changes, cover):
     audio = _open_easy(temp)
+    found_values = _read_all_tags(temp)
     for key, value in changes.items():
-        found = audio.tags.get(key) if audio.tags is not None else None
-        got = str(found[0]) if found else ""
+        got = found_values.get(key, "")
         if got != value:
             raise EditError(f"verification failed for {key}: wrote {value!r}, read {got!r}")
     if audio.info is None or audio.info.length <= 0:
@@ -252,7 +361,13 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
     manifest = {"root": str(root), "files": [], "created": [], "replaced_covers": []}
 
     for index, (original, relative, fields) in enumerate(checked):
-        edits = {k: v for k, v in fields.items() if k in FIELDS}
+        try:
+            edits = {k: _normalise_edit(k, v) for k, v in fields.items() if k in FIELDS}
+        except EditError as error:
+            result.skipped[relative] = str(error)
+            continue
+        base_edits = {k: v for k, v in edits.items() if k in BASE_FIELDS}
+        voice_edits = {k: v for k, v in edits.items() if k in VOICE_FIELDS}
         embeds = jpeg is not None and embed
         if not edits and not embeds:
             continue
@@ -267,17 +382,19 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
             manifest["files"].append({"path": relative, "backup": str(saved.relative_to(backup_dir))})
             _write_manifest(backup_dir, manifest)
             shutil.copy2(original, temp)
-            if edits:
+            if base_edits:
                 audio = _open_easy(temp)
                 if audio.tags is None:
                     audio.add_tags()
-                for key, value in edits.items():
+                for key, value in base_edits.items():
                     if value == "":
                         if key in audio.tags:
                             del audio.tags[key]
                     else:
                         audio.tags[key] = [value]
                 audio.save()
+            if voice_edits:
+                _write_voice_tags(temp, voice_edits)
             if embeds:
                 _embed_cover(temp, jpeg)
             _verify(temp, {k: v for k, v in edits.items() if v != ""}, jpeg if embeds else None)

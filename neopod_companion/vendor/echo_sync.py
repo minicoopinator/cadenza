@@ -19,8 +19,13 @@ ECHO_FOLDER = ".echo"
 MEBIBYTE = 1024 * 1024
 WRITE_CHUNK_BYTES = MEBIBYTE
 SCAN_MAGIC = b"MESC"
-SCAN_RECORD = struct.Struct("<4sIII16s")
+SCAN_RECORD = struct.Struct("<4sIII16sB3s")
 SCAN_PRINT_BYTES = 16
+SCAN_VERSION_BYTES = 16
+SCAN_SCOPE_BYTES = 3
+SCOPE_FULL = 0
+SCOPE_AUDIOBOOK_ONLY = 1
+DEFAULT_FIRMWARE_VERSION = "NeoPod v1.8.2"
 WORD_MASK = 0xFFFFFFFF
 SECOND_SEED = cover_export.FNV_OFFSET ^ 0x5BD1E995
 PATH_CAPACITY = 1024
@@ -32,6 +37,7 @@ ART_NAMES = frozenset(f"{stem}{suffix}".encode("ascii")
                       for stem in cover_export.FOLDER_IMAGE_STEMS
                       for suffix in cover_export.FOLDER_IMAGE_SUFFIXES)
 SYSTEM_FOLDER = b"system volume information"
+AUDIOBOOK_TOP_DIRS = frozenset((b"audiobooks", b"audiobook", b"spoken", b"books"))
 UNIX_EPOCH = datetime(1970, 1, 1)
 DOS_FIRST_YEAR = 1980
 DOS_LAST_YEAR = 2107
@@ -95,6 +101,8 @@ class SyncOptions:
     fingerprint: bool = True
     dry_run: bool = False
     verbose: bool = False
+    firmware_version: str | None = None
+    scope: int = SCOPE_FULL
 
 
 class SyncError(Exception):
@@ -130,8 +138,17 @@ def child_path(folder, name):
     return (b"" if folder == b"/" else folder) + b"/" + name
 
 
-def walk_folder(state, list_folder, folder, entries, depth):
+def is_audiobook_top_dir(name):
+    """Match the firmware's 15-byte, ASCII-folded top-level audiobook folder names."""
+    folded = bytes(byte + 32 if 65 <= byte <= 90 else byte for byte in name[:15])
+    return folded in AUDIOBOOK_TOP_DIRS
+
+
+def walk_folder(state, list_folder, folder, entries, depth, audiobook_only=False):
     for entry in entries:
+        if (audiobook_only and depth == 0 and entry.directory
+                and not is_audiobook_top_dir(entry.name)):
+            continue
         if entry.name.startswith(b".") or not fingerprint_counts(entry.name, entry.directory):
             continue
         state.mix_entry(folder, entry)
@@ -141,15 +158,17 @@ def walk_folder(state, list_folder, folder, entries, depth):
         if depth + 1 >= MAX_DEPTH or len(path) + 1 > PATH_CAPACITY:
             return False
         listing = list_folder(entry.location)
-        if listing is not None and not walk_folder(state, list_folder, path, listing, depth + 1):
+        if listing is not None and not walk_folder(state, list_folder, path, listing, depth + 1,
+                                                    audiobook_only):
             return False
     return True
 
 
-def music_fingerprint(list_folder, root_location):
+def music_fingerprint(list_folder, root_location, audiobook_only=False):
     state = FingerprintHash()
     listing = list_folder(root_location)
-    complete = listing is not None and walk_folder(state, list_folder, b"/", listing, 0)
+    complete = (listing is not None
+                and walk_folder(state, list_folder, b"/", listing, 0, audiobook_only))
     return Fingerprint(complete, state.first, state.second, state.entries)
 
 
@@ -202,26 +221,48 @@ def host_lister(volume):
     return list_folder
 
 
-def card_fingerprint(card, volume):
-    return music_fingerprint(host_lister(volume), str(card))
+def card_fingerprint(card, volume, audiobook_only=False):
+    return music_fingerprint(host_lister(volume), str(card), audiobook_only)
 
 
-def scan_record(fingerprint, version):
-    return SCAN_RECORD.pack(SCAN_MAGIC, fingerprint.first, fingerprint.second,
-                            fingerprint.entries, version)
+def version_bytes(version):
+    """Firmware-compatible 16-byte version field: printable bytes, then NUL padding."""
+    raw = (version.split(b"\0", 1)[0] if isinstance(version, bytes)
+           else str(version).encode("utf-8"))
+    if len(raw) >= SCAN_VERSION_BYTES:
+        raise SyncError(f"firmware version must be at most {SCAN_VERSION_BYTES - 1} bytes")
+    return raw.ljust(SCAN_VERSION_BYTES, b"\0")
+
+
+def scan_record(fingerprint, version, scope=SCOPE_FULL):
+    if scope not in (SCOPE_FULL, SCOPE_AUDIOBOOK_ONLY):
+        raise SyncError(f"unsupported fingerprint scope: {scope}")
+    return SCAN_RECORD.pack(SCAN_MAGIC, fingerprint.first & WORD_MASK,
+                            fingerprint.second & WORD_MASK, fingerprint.entries & WORD_MASK,
+                            version_bytes(version), scope, bytes(SCAN_SCOPE_BYTES))
 
 
 def stored_fingerprint(data):
     if len(data) < SCAN_RECORD.size:
         return None
-    magic, first, second, entries, _ = SCAN_RECORD.unpack_from(data)
+    magic, first, second, entries, _, _, _ = SCAN_RECORD.unpack_from(data)
     return Fingerprint(True, first, second, entries) if magic == SCAN_MAGIC else None
 
 
 def stored_version(data):
     if len(data) < SCAN_RECORD.size:
-        return bytes(SCAN_RECORD.size - SCAN_PRINT_BYTES)
-    return bytes(data[SCAN_PRINT_BYTES:SCAN_RECORD.size])
+        return bytes(SCAN_VERSION_BYTES)
+    return bytes(data[SCAN_PRINT_BYTES:SCAN_PRINT_BYTES + SCAN_VERSION_BYTES])
+
+
+def stored_version_text(data):
+    return stored_version(data).split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def stored_scope(data):
+    if len(data) < SCAN_RECORD.size:
+        return SCOPE_FULL
+    return data[SCAN_PRINT_BYTES + SCAN_VERSION_BYTES]
 
 
 def read_prefix(path, length):
@@ -530,9 +571,9 @@ def build_covers(card, sources, volume, options):
     return data
 
 
-def take_fingerprint(card, volume):
+def take_fingerprint(card, volume, audiobook_only=False):
     try:
-        return card_fingerprint(card, volume)
+        return card_fingerprint(card, volume, audiobook_only)
     except OSError as error:
         print(f"  couldn't read {error.filename}: {error.strerror}")
         return Fingerprint(False, 0, 0, 0)
@@ -555,7 +596,7 @@ def write_or_report(path, data, card_file, options):
 
 def record_fingerprint(echo, card, volume, before, options):
     step("Checking the music again...")
-    after = take_fingerprint(card, volume)
+    after = take_fingerprint(card, volume, options.scope == SCOPE_AUDIOBOOK_ONLY)
     if not (before.complete and after.complete):
         print("incomplete")
         print("  The music couldn't be fingerprinted completely (folders more than 31 levels "
@@ -567,7 +608,11 @@ def record_fingerprint(echo, card, volume, before, options):
         return False
     print(f"{after.entries:,} files and folders, unchanged")
     path = echo / SCAN_FILE.name
-    record = scan_record(after, stored_version(read_prefix(path, SCAN_RECORD.size)))
+    previous = read_prefix(path, SCAN_RECORD.size)
+    version = options.firmware_version
+    if version is None:
+        version = stored_version_text(previous) or DEFAULT_FIRMWARE_VERSION
+    record = scan_record(after, version, options.scope)
     write_or_report(path, record, SCAN_FILE, options)
     return True
 
@@ -578,7 +623,7 @@ def sync(card, volume, options):
     before = None
     if options.library and options.fingerprint:
         step("Fingerprinting the music...")
-        before = take_fingerprint(card, volume)
+        before = take_fingerprint(card, volume, options.scope == SCOPE_AUDIOBOOK_ONLY)
         print(f"{before.entries:,} files and folders" if before.complete else "incomplete")
     model, library_data, covers_data = None, None, None
     if options.library:
@@ -616,21 +661,29 @@ def print_next_steps(options, recorded, volume, seconds):
               "rescan on the player (Settings, Rescan library).")
 
 
-def run_check(card, volume):
+def run_check(card, volume, scope=SCOPE_FULL, firmware_version=None):
     print(f"Checking {card} ({volume.file_system})")
-    computed = take_fingerprint(card, volume)
-    stored = stored_fingerprint(read_prefix(card / ECHO_FOLDER / SCAN_FILE.name,
-                                            SCAN_RECORD.size))
+    computed = take_fingerprint(card, volume, scope == SCOPE_AUDIOBOOK_ONLY)
+    prefix = read_prefix(card / ECHO_FOLDER / SCAN_FILE.name, SCAN_RECORD.size)
+    stored = stored_fingerprint(prefix)
     print(f"  this computer: {describe(computed)}")
     print(f"  the player's record: {describe(stored)}")
-    if stored is not None and computed.complete and computed == stored:
+    if stored is not None:
+        print(f"  scope: {'audiobook-only' if stored_scope(prefix) else 'full'}; "
+              f"firmware: {stored_version_text(prefix) or 'unknown'}")
+    matches = stored is not None and computed.complete and computed == stored
+    matches = matches and stored_scope(prefix) == scope
+    if firmware_version is not None:
+        matches = matches and stored_version_text(prefix) == firmware_version
+    if matches:
         print("They match: the player won't rescan this card.")
         return 0
     if stored is None:
         print("The card has no fingerprint yet, so the player will rescan it after USB.")
         return 1
-    print("They differ: either the music changed since the player's last scan, or this computer "
-          "reads the file times differently from the player (see docs/user-guide.md).")
+    print("They differ: either the music changed since the player's last scan, the scope or "
+          "firmware version changed, or this computer reads the file times differently from the "
+          "player (see docs/user-guide.md).")
     return 1
 
 
@@ -643,10 +696,15 @@ def describe(fingerprint):
             f"{fingerprint.entries:,} files and folders")
 
 
+def scope_from(arguments):
+    return (SCOPE_AUDIOBOOK_ONLY if arguments.scope == "audiobook-only" else SCOPE_FULL)
+
+
 def options_from(arguments):
     return SyncOptions(library=not arguments.covers_only, covers=not arguments.no_covers,
                        fingerprint=not arguments.no_fingerprint, dry_run=arguments.dry_run,
-                       verbose=arguments.verbose)
+                       verbose=arguments.verbose, firmware_version=arguments.firmware_version,
+                       scope=scope_from(arguments))
 
 
 def parse_arguments(argv):
@@ -671,6 +729,11 @@ def parse_arguments(argv):
     parser.add_argument("--yes", action="store_true",
                         help="create the card's .echo folder without asking")
     parser.add_argument("--verbose", action="store_true", help="list the albums without art")
+    parser.add_argument("--firmware-version",
+                        help="version string written to scan.bin (default: keep the card's "
+                             f"version, or {DEFAULT_FIRMWARE_VERSION} for a new card)")
+    parser.add_argument("--scope", choices=("full", "audiobook-only"), default="full",
+                        help="fingerprint scope (default: full)")
     return parser.parse_args(argv)
 
 
@@ -712,7 +775,8 @@ def run(arguments):
         echo = card / ECHO_FOLDER
         check_target(card, volume, echo.is_dir())
         if arguments.check:
-            return run_check(card, volume)
+            return run_check(card, volume, scope=scope_from(arguments),
+                             firmware_version=arguments.firmware_version)
         require_dependencies()
         options = options_from(arguments)
         print(f"EchoPod sync: {card} ({volume.file_system})")

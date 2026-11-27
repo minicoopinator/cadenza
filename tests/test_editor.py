@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 from PIL import Image
+from mutagen.id3 import ID3
 
 from neopod_companion import core, editor
 
@@ -59,6 +60,52 @@ def test_tag_edit_keeps_audio_and_undoes(card, home, name):
     assert not list((card / "Album").glob(".neopod-tmp-*"))
     assert editor.undo(backup_root=home) == 1
     assert digest(path) == before_file
+
+
+@pytest.mark.parametrize("name", ["a.mp3", "b.flac", "c.m4a"])
+def test_voice_tag_edit_roundtrips_and_undoes(card, home, name):
+    relative = f"Album/{name}"
+    path = card / relative
+    before_audio, before_file = audio_md5(path), digest(path)
+    result = editor.apply(card, {relative: {"narrator": "Sam Read", "series": "Deep Space",
+                                            "series_part": "3", "volume": "7"}}, backup_root=home)
+    assert result.changed == [relative] and not result.skipped
+    tags = editor.read_tags(card, relative)
+    assert (tags["narrator"], tags["series"], tags["series_part"], tags["volume"]) == (
+        "Sam Read", "Deep Space", "3", "7")
+    assert audio_md5(path) == before_audio
+
+    editor.apply(card, {relative: {"narrator": "", "series": "", "series_part": "", "volume": ""}},
+                 backup_root=home)
+    cleared = editor.read_tags(card, relative)
+    assert all(cleared[key] == "" for key in editor.VOICE_FIELDS)
+    assert editor.undo(backup_root=home) == 1
+    assert editor.read_tags(card, relative)["narrator"] == "Sam Read"
+    assert editor.undo(backup_root=home) == 1
+    assert digest(path) == before_file
+
+
+def test_voice_numbers_are_validated(card, home):
+    relative = "Album/a.mp3"
+    result = editor.apply(card, {relative: {"series_part": "12"}}, backup_root=home)
+    assert result.changed == [relative] and editor.read_tags(card, relative)["series_part"] == "12"
+    result = editor.apply(card, {relative: {"volume": "8"}}, backup_root=home)
+    assert result.changed == [relative] and editor.read_tags(card, relative)["volume"] == "8"
+    assert "TPRO" in ID3(card / relative) and not any(
+        key.startswith("TXXX:") for key in ID3(card / relative))
+    result = editor.apply(card, {relative: {"volume": "not a number"}}, backup_root=home)
+    assert relative in result.skipped and "whole number" in result.skipped[relative]
+    result = editor.apply(card, {relative: {"volume": "70000"}}, backup_root=home)
+    assert relative in result.skipped and "65535" in result.skipped[relative]
+
+
+def test_voice_edits_flow_into_library(card, home):
+    editor.apply(card, {"Album/a.mp3": {"narrator": "Sam Read", "series": "Deep Space",
+                                        "series_part": "3", "volume": "7"}}, backup_root=home)
+    model, _ = core.load_model(card)
+    track = model.tracks[0]
+    assert (track.narrator, track.series, track.series_part, track.volume) == (
+        "Sam Read", "Deep Space", 3, 7)
 
 
 @pytest.mark.parametrize("name", ["a.mp3", "b.flac", "c.m4a"])

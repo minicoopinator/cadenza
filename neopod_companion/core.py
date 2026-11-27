@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import vendor  # noqa: F401  (puts the vendored tools on sys.path)
+from . import chapters, vendor  # noqa: F401  (vendor puts its tools on sys.path)
 from .cache import BuildCache
 from .paths import PathEscape, safe_relative
 import cover_export
@@ -45,6 +45,7 @@ class BuildReport:
     artists: int
     playlists: int
     covers: int
+    chapters: int
     albums_without_art: list
     unreadable_tags: list
     playlist_problems: dict
@@ -108,7 +109,8 @@ def inspect_card(path):
     volume = echo_sync.detect_volume(root)
     echo = root / ECHO
     files = {}
-    for card_file in (echo_sync.LIBRARY_FILE, echo_sync.COVERS_FILE, echo_sync.SCAN_FILE):
+    for card_file in (echo_sync.LIBRARY_FILE, echo_sync.COVERS_FILE, echo_sync.SCAN_FILE,
+                      chapters.FILE):
         files[card_file.name] = echo_sync.existing_size(echo / card_file.name)
     import shutil
     usage = shutil.disk_usage(root)
@@ -118,22 +120,44 @@ def inspect_card(path):
                     usage.total, usage.used, tracks, albums)
 
 
-def check_fingerprint(path):
-    """Returns (matches, computed, stored) without writing anything."""
+def scope_value(scope):
+    """Accept the firmware's numeric scope or the CLI/UI names."""
+    if scope in (echo_sync.SCOPE_FULL, echo_sync.SCOPE_AUDIOBOOK_ONLY):
+        return scope
+    if scope == "full":
+        return echo_sync.SCOPE_FULL
+    if scope == "audiobook-only":
+        return echo_sync.SCOPE_AUDIOBOOK_ONLY
+    raise CompanionError(f"unknown fingerprint scope: {scope}")
+
+
+def check_fingerprint(path, scope=echo_sync.SCOPE_FULL, firmware_version=None):
+    """Returns (matches, computed, stored) without writing anything.
+
+    The firmware also checks the recorded scope and version, so a mismatch there
+    counts as "not up to date" even when the music fingerprint matches.
+    """
+    scope = scope_value(scope)
     root = echo_sync.card_root(str(path))
     volume = echo_sync.detect_volume(root)
-    computed = echo_sync.take_fingerprint(root, volume)
-    stored = echo_sync.stored_fingerprint(
-        echo_sync.read_prefix(root / ECHO / echo_sync.SCAN_FILE.name,
-                              echo_sync.SCAN_RECORD.size))
+    computed = echo_sync.take_fingerprint(root, volume,
+                                          scope == echo_sync.SCOPE_AUDIOBOOK_ONLY)
+    prefix = echo_sync.read_prefix(root / ECHO / echo_sync.SCAN_FILE.name,
+                                   echo_sync.SCAN_RECORD.size)
+    stored = echo_sync.stored_fingerprint(prefix)
     matches = stored is not None and computed.complete and computed == stored
+    matches = matches and echo_sync.stored_scope(prefix) == scope
+    if firmware_version is not None:
+        matches = matches and echo_sync.stored_version_text(prefix) == firmware_version
     return matches, computed, stored
 
 
 def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
           allow_unmounted=False, progress=lambda line: None, use_cache=True,
-          rebuild_cache=False, cache_dir=None):
-    """Build library.db, covers.bin and scan.bin on the card. Mirrors echo_sync.sync()."""
+          rebuild_cache=False, cache_dir=None, firmware_version=None,
+          scope=echo_sync.SCOPE_FULL):
+    """Build library.db, covers.bin, scan.bin and optional chapters.bin on the card."""
+    scope = scope_value(scope)
     started = time.monotonic()
     root = echo_sync.card_root(str(path))
     volume = echo_sync.detect_volume(root)
@@ -154,7 +178,8 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
         elif not root.is_dir():
             raise CompanionError(f"{root} is not a folder")
         options = echo_sync.SyncOptions(library=library, covers=covers,
-                                        fingerprint=fingerprint, dry_run=dry_run, verbose=True)
+                                        fingerprint=fingerprint, dry_run=dry_run, verbose=True,
+                                        firmware_version=firmware_version, scope=scope)
         if not echo.is_dir() and not dry_run:
             echo.mkdir()
         library_path = echo / echo_sync.LIBRARY_FILE.name
@@ -162,12 +187,14 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
         cache = BuildCache(root, cache_dir, enabled=use_cache and not dry_run)
         if rebuild_cache and cache.enabled:
             cache.clear()
-        model = library_data = covers_data = before = None
+        model = library_data = covers_data = chapters_data = before = None
         recorded = False
         wrote, missing, failures, cover_count = {}, [], [], 0
+        chapter_count = 0
         with contextlib.redirect_stdout(out), cache.active():
             if library and fingerprint:
-                before = echo_sync.take_fingerprint(root, volume)
+                before = echo_sync.take_fingerprint(
+                    root, volume, scope == echo_sync.SCOPE_AUDIOBOOK_ONLY)
             if library:
                 tracks, playlists, failures = library_index.scan(root)
                 model = library_index.build_library(tracks, playlists)
@@ -181,6 +208,12 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
                     raise CompanionError(
                         f"none of the {len(failures)} audio files could be read; "
                         f"nothing was written. First problem: {failures[0]}")
+                embedded = chapters.collect(root, model)
+                chapter_count = len(embedded)
+                if embedded:
+                    chapters_data = chapters.encode(embedded)
+                    print(f"{chapter_count} embedded chapters in "
+                          f"{len({item.path for item in embedded})} files")
             if covers:
                 sources = echo_sync.album_sources(root, model, library_path)
                 found = cover_export.collect_covers(root, sources,
@@ -205,6 +238,17 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
                                           echo_sync.COVERS_FILE, options)
                 if not dry_run:
                     wrote["covers.bin"] = len(covers_data)
+            chapter_path = echo / chapters.FILE.name
+            if chapters_data is not None:
+                echo_sync.write_or_report(chapter_path, chapters_data, chapters.FILE, options)
+                if not dry_run:
+                    wrote[chapters.FILE.name] = len(chapters_data)
+            elif library and echo_sync.existing_size(chapter_path) is not None:
+                if dry_run:
+                    say(f"would remove stale {chapters.FILE.name}: no embedded chapters found")
+                else:
+                    chapter_path.unlink()
+                    say(f"removed stale {chapters.FILE.name}: no embedded chapters found")
             if before is not None:
                 fingerprint_ok = echo_sync.record_fingerprint(echo, root, volume, before, options)
                 recorded = fingerprint_ok and not dry_run
@@ -223,7 +267,7 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
         tracks=len(model.tracks) if model else 0, albums=len(model.albums) if model else 0,
         artists=len(model.artists) if model else 0,
         playlists=len(model.playlists) if model else 0,
-        covers=cover_count,
+        covers=cover_count, chapters=chapter_count,
         albums_without_art=missing, unreadable_tags=failures, playlist_problems=problems,
         fingerprint_recorded=recorded, wrote=wrote, seconds=time.monotonic() - started,
         log=log, model=model, cache_stats=cache_stats)

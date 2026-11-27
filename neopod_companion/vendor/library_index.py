@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 MAGIC = b"EMDB"
-VERSION = 3
+VERSION = 4
 HEADER_SIZE = 128
 SECTION_ALIGNMENT = 4
 NONE = 0xFFFF
@@ -19,14 +19,14 @@ MAX_U32 = 0xFFFFFFFF
 UNKNOWN_ARTIST = "Unknown Artist"
 UNKNOWN_ALBUM = "Unknown Album"
 UNKNOWN_GENRE = "Unknown Genre"
-AUDIO_SUFFIXES = {".flac", ".ogg", ".mp3", ".m4a", ".wav", ".wma", ".ape", ".dsf", ".dff"}
+AUDIO_SUFFIXES = {".flac", ".ogg", ".mp3", ".m4a", ".m4b", ".wav", ".wma", ".ape", ".dsf", ".dff"}
 PLAYLIST_SUFFIXES = {".m3u", ".m3u8"}
 URL_MARKER = "://"
 SPOKEN_FOLDERS = {b"audiobooks", b"audiobook", b"podcasts", b"podcast"}
 
 HEADER_PREFIX = struct.Struct("<4sHH")
 SECTION_ENTRY = struct.Struct("<IIHH")
-TRACK_RECORD = struct.Struct("<IIHHHHIBBH")
+TRACK_RECORD = struct.Struct("<IIHHHHIBBIIHH")
 ALBUM_RECORD = struct.Struct("<IHHHHHH")
 GROUP_RECORD = struct.Struct("<IIHH")
 FOLDER_RECORD = struct.Struct("<IHHIHH")
@@ -51,6 +51,10 @@ class TrackInfo:
     disc: int
     number: int
     duration_ms: int
+    narrator: str = ""
+    series: str = ""
+    series_part: int = 0
+    volume: int = 0
 
 
 @dataclass
@@ -168,6 +172,10 @@ def track_from_tags(relative_path, tags, duration_seconds):
         disc=min(parse_number(first_tag(tags, "discnumber")) or file_disc or 1, MAX_U8),
         number=min(parse_number(first_tag(tags, "tracknumber")) or file_number, MAX_U8),
         duration_ms=min(round(duration_seconds * 1000), MAX_U32),
+        narrator=first_tag(tags, "narrator") or first_tag(tags, "composer"),
+        series=first_tag(tags, "series") or first_tag(tags, "movementname") or first_tag(tags, "mvnm"),
+        series_part=min(parse_number(first_tag(tags, "series-part") or first_tag(tags, "seriespart") or first_tag(tags, "mvin")), MAX_U16),
+        volume=min(parse_number(first_tag(tags, "volume")), MAX_U16),
     )
 
 
@@ -176,11 +184,28 @@ def nfc(text):
 
 
 FIELDS = ("title", "artist", "albumartist", "album", "genre", "date", "discnumber", "tracknumber")
+VOICE_FIELDS = ("narrator", "series", "series-part", "volume")
 ID3_FRAMES = ("TIT2", "TPE1", "TPE2", "TALB", "TCON", "TDRC", "TPOS", "TRCK")
+ID3_VOICE_FRAMES = {"TCOM": "narrator", "TCM": "narrator", "MVNM": "series",
+                    "MVIN": "series-part", "TPRO": "volume"}
+ID3_CUSTOM_FRAMES = {"narrator": "narrator", "composer": "composer", "series": "series",
+                     "movementname": "series", "mvnm": "series", "series-part": "series-part",
+                     "seriespart": "series-part", "mvin": "series-part", "volume": "volume"}
 MP4_ATOMS = ("\xa9nam", "\xa9ART", "aART", "\xa9alb", "\xa9gen", "\xa9day", "disk", "trkn")
+MP4_VOICE_ATOMS = {"\xa9wrt": "narrator", "mvnm": "series", "mvin": "series-part",
+                   "volm": "volume"}
 APE_KEYS = ("title", "artist", "album artist", "album", "genre", "year", "disc", "track")
+APE_VOICE_KEYS = ("narrator", "composer", "series", "movementname", "mvnm", "series-part",
+                  "seriespart", "mvin", "volume")
 ASF_KEYS = ("Title", "Author", "WM/AlbumArtist", "WM/AlbumTitle", "WM/Genre", "WM/Year",
             "WM/PartOfSet", "WM/TrackNumber")
+ASF_VOICE_KEYS = ("Narrator", "WM/Composer", "Series", "WM/Series", "WM/SeriesPart",
+                  "Series-Part", "Volume", "WM/Volume")
+VORBIS_FIELDS = FIELDS + VOICE_FIELDS + ("composer", "movementname", "mvnm", "seriespart", "mvin")
+
+
+def frame_text(frame):
+    return [str(text) for text in frame.text]
 
 
 def id3_values(tags):
@@ -188,7 +213,18 @@ def id3_values(tags):
     for field_name, frame_id in zip(FIELDS, ID3_FRAMES):
         frame = tags.get(frame_id)
         if frame is not None:
-            values[field_name] = frame.genres if frame_id == "TCON" else [str(text) for text in frame.text]
+            values[field_name] = frame.genres if frame_id == "TCON" else frame_text(frame)
+    for frame_id, field_name in ID3_VOICE_FRAMES.items():
+        frame = tags.get(frame_id)
+        if frame is not None:
+            values.setdefault(field_name, frame_text(frame))
+    for key, frame in tags.items():
+        if not key.startswith("TXXX"):
+            continue
+        description = str(getattr(frame, "desc", "")).strip().lower()
+        field_name = ID3_CUSTOM_FRAMES.get(description)
+        if field_name and hasattr(frame, "text"):
+            values.setdefault(field_name, frame_text(frame))
     return values
 
 
@@ -201,24 +237,27 @@ def mp4_values(tags):
     for field_name, atom in zip(FIELDS, MP4_ATOMS):
         if atom in tags:
             values[field_name] = [mp4_text(value) for value in tags[atom]]
+    for atom, field_name in MP4_VOICE_ATOMS.items():
+        if atom in tags:
+            values.setdefault(field_name, [mp4_text(value) for value in tags[atom]])
     return values
 
 
 def ape_values(tags):
     by_key = {key.lower(): value for key, value in tags.items()}
     values = {}
-    for field_name, key in zip(FIELDS, APE_KEYS):
+    for field_name, key in zip(FIELDS + APE_VOICE_KEYS, APE_KEYS + APE_VOICE_KEYS):
         value = by_key.get(key)
         if value is not None and value.kind == 0:
-            values[field_name] = list(value)
+            values.setdefault(field_name, list(value))
     return values
 
 
 def asf_values(tags):
     values = {}
-    for field_name, key in zip(FIELDS, ASF_KEYS):
+    for field_name, key in zip(FIELDS + ASF_VOICE_KEYS, ASF_KEYS + ASF_VOICE_KEYS):
         if key in tags:
-            values[field_name] = [str(value) for value in tags[key]]
+            values.setdefault(field_name, [str(value) for value in tags[key]])
     return values
 
 
@@ -226,7 +265,7 @@ def vorbis_values(tags):
     values = {}
     for key, value in tags:
         values.setdefault(key.lower(), []).append(value)
-    return {field_name: values[field_name] for field_name in FIELDS if field_name in values}
+    return {field_name: values[field_name] for field_name in VORBIS_FIELDS if field_name in values}
 
 
 def raw_tag_values(tags):
@@ -497,7 +536,9 @@ def encode_tracks(model, strings):
         data += TRACK_RECORD.pack(strings.add(track.title), strings.add(track.path),
                                   model.track_albums[position], model.track_artists[position],
                                   model.track_genres[position], model.track_folders[position],
-                                  track.duration_ms, track.disc, track.number, 0)
+                                  track.duration_ms, track.disc, track.number,
+                                  strings.add(track.narrator), strings.add(track.series),
+                                  min(track.series_part, MAX_U16), min(track.volume, MAX_U16))
     return data
 
 

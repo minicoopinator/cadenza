@@ -45,6 +45,7 @@ function Report({ report, dry }: { report: BuildReport; dry: boolean }) {
         <Stat label="Playlists" value={report.playlists} />
         <Stat label="Covers" value={report.covers} />
         <Stat label="Without art" value={report.albums_without_art.length} />
+        {report.chapters > 0 && <Stat label="Chapters" value={report.chapters} />}
       </div>
       {total > 0 && (
         <div>
@@ -60,6 +61,11 @@ function Report({ report, dry }: { report: BuildReport; dry: boolean }) {
       {!dry && !report.fingerprint_recorded && (
         <div className="flex gap-2 rounded-xl border border-warn/30 bg-warn/10 px-3.5 py-3 text-[12.5px] text-warn">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" />No fingerprint was recorded, so the player will scan the card once.
+        </div>
+      )}
+      {report.chapters > 0 && (
+        <div className="flex gap-2 rounded-xl border border-white/10 bg-white/[.04] px-3.5 py-3 text-[12.5px] text-muted">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />Embedded chapters were saved to <code>.echo/chapters.bin</code>. Current firmware still treats each track in a book folder as one chapter.
         </div>
       )}
       {(report.unreadable_tags.length > 0 || problems.length > 0) && (
@@ -81,10 +87,21 @@ function logTone(line: string) {
   return "text-[#c9c9d1]";
 }
 
+interface BuildOpts {
+  library: boolean;
+  covers: boolean;
+  fingerprint: boolean;
+  use_cache: boolean;
+  rebuild_cache: boolean;
+  allow_folder: boolean;
+  firmware_version: string;
+  scope: 0 | 1;
+}
+
 export function BuildPage() {
   const { card, info, refreshInfo, invalidate } = useStore();
-  const [opts, setOpts] = useState({ library: true, covers: true, fingerprint: true,
-    use_cache: true, rebuild_cache: false, allow_folder: false });
+  const [opts, setOpts] = useState<BuildOpts>({ library: true, covers: true, fingerprint: true,
+    use_cache: true, rebuild_cache: false, allow_folder: false, firmware_version: "", scope: 0 });
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState<null | "build" | "dry" | "check">(null);
   const [log, setLog] = useState<string[]>([]);
@@ -103,7 +120,8 @@ export function BuildPage() {
     requestId.current = null;
     try {
       const data = await core.build(
-        { path: card, ...opts, dry_run: dry },
+        { path: card, ...opts, dry_run: dry,
+          ...(opts.firmware_version.trim() ? { firmware_version: opts.firmware_version.trim() } : {}) },
         (line) => setLog((l) => [...l, line]),
         (id) => { requestId.current = id; },
       );
@@ -126,7 +144,7 @@ export function BuildPage() {
     if (!card) return toast.info("Choose the card first");
     setBusy("check");
     try {
-      const r = await core.checkFingerprint(card);
+      const r = await core.checkFingerprint(card, opts.scope, opts.firmware_version.trim() || undefined);
       if (r.matches) toast.success("Fingerprint matches — the player won't rescan");
       else toast.warning(r.has_stored ? "Fingerprint doesn't match — the player will rescan" : "No fingerprint on the card yet");
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
@@ -170,6 +188,32 @@ export function BuildPage() {
                   checked={opts.rebuild_cache} disabled={!opts.use_cache}
                   onChange={(v) => setOpts({ ...opts, rebuild_cache: v })} />
                 <Switch title="Plain folder" detail="Testing only — skips the card check" checked={opts.allow_folder} onChange={(v) => setOpts({ ...opts, allow_folder: v })} />
+                <label className="mt-2 block text-[12px] text-muted">
+                  Firmware version
+                  <input
+                    value={opts.firmware_version}
+                    onChange={(event) => setOpts({ ...opts, firmware_version: event.target.value })}
+                    placeholder="Keep card version"
+                    className="mt-1 w-full rounded-xl border border-white/[.10] bg-black/25 px-3 py-2 text-[12px] text-text placeholder:text-faint"
+                  />
+                </label>
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <span className="text-[12px] text-muted">Fingerprint scope</span>
+                  <select
+                    value={opts.scope}
+                    onChange={(event) => setOpts({ ...opts, scope: Number(event.target.value) as 0 | 1 })}
+                    className="rounded-xl border border-white/[.10] bg-black/25 px-2 py-1.5 text-[12px] text-text"
+                  >
+                    <option value={0}>Full card</option>
+                    <option value={1}>Audiobook folders only</option>
+                  </select>
+                </div>
+                {opts.scope === 1 && (
+                  <p className="mt-1.5 text-[11px] text-warn">
+                    This scope includes Audiobooks, Spoken and Books but skips Podcasts. Use Full card
+                    if the card has podcasts.
+                  </p>
+                )}
               </motion.div>
             )}
           </AnimatePresence>

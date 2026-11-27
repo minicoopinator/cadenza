@@ -78,7 +78,8 @@ def test_gui_flow(tmp_path):
     window.tracks.selectRow(0)
     window.tracks.selectRow(1)
     window.fields["genre"].setText("Test Genre")
-    window.dirty.add("genre")
+    window.fields["narrator"].setText("GUI Narrator")
+    window.dirty.update({"genre", "narrator"})
     tmp = tmp_path / "newcover.png"
     from PIL import Image
     Image.new("RGB", (500, 400), (200, 60, 90)).save(tmp)
@@ -89,12 +90,14 @@ def test_gui_flow(tmp_path):
     window.opt_folder.setChecked(True)
     window.apply_edits()
     wait(app, window)
-    assert any(t["genre"] == "Test Genre" for _, t in window.rows)
+    assert any(t["genre"] == "Test Genre" and t["narrator"] == "GUI Narrator"
+               for _, t in window.rows)
     window.tracks.selectRow(0)
     from PySide6.QtTest import QTest
     QTest.qWait(300)
     window.grab().save(str(tmp_path / "gui_editor.png"))
     window.undo_last()
     wait(app, window)
-    assert not any(t["genre"] == "Test Genre" for _, t in window.rows)
+    assert not any(t["genre"] == "Test Genre" or t["narrator"] == "GUI Narrator"
+                   for _, t in window.rows)
     window.close()

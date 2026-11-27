@@ -26,6 +26,7 @@ export interface BuildReport {
   artists: number;
   playlists: number;
   covers: number;
+  chapters: number;
   albums_without_art: string[];
   unreadable_tags: string[];
   playlist_problems: Record<string, number>;
@@ -46,6 +47,10 @@ export interface Track {
   disc: number;
   number: number;
   duration_ms: number;
+  narrator?: string;
+  series?: string;
+  series_part?: number;
+  volume?: number;
 }
 
 export interface PlaylistFile {
@@ -61,7 +66,7 @@ export interface LibraryData {
   playlists: PlaylistFile[];
 }
 
-export const TAG_FIELDS = ["title", "artist", "albumartist", "album", "genre", "date", "discnumber", "tracknumber"] as const;
+export const TAG_FIELDS = ["title", "artist", "albumartist", "album", "genre", "date", "discnumber", "tracknumber", "narrator", "series", "series_part", "volume"] as const;
 export type TagField = (typeof TAG_FIELDS)[number];
 export type Tags = Record<TagField, string>;
 

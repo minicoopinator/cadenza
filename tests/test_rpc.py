@@ -123,6 +123,22 @@ def test_library_and_playlist_roundtrip(client, card):
     assert mix["tracks"] == picks[::-1]
 
 
+def test_voice_fields_roundtrip_over_rpc(client, card):
+    rows, _ = client.call("tags", path=card)
+    path = rows["result"][0]["path"]
+    edit, _ = client.call("apply_edits", path=card, changes={path: {
+        "narrator": " RPC Narrator ", "series": "RPC Series", "series_part": "4", "volume": "9"}})
+    assert edit["ok"] and edit["result"]["changed"] == [path]
+    after, _ = client.call("tags", path=card)
+    tags = [r for r in after["result"] if r["path"] == path][0]["tags"]
+    assert (tags["narrator"], tags["series"], tags["series_part"], tags["volume"]) == (
+        "RPC Narrator", "RPC Series", "4", "9")
+    library, _ = client.call("library", path=card)
+    track = [t for t in library["result"]["tracks"] if t["path"] == path][0]
+    assert (track["narrator"], track["series"], track["series_part"], track["volume"]) == (
+        "RPC Narrator", "RPC Series", 4, 9)
+
+
 def test_tags_edit_cover_and_undo(client, card, tmp_path):
     rows, _ = client.call("tags", path=card)
     first = rows["result"][0]

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from neopod_companion import editor
 from neopod_companion.cli import main
 
 MAKER = Path(__file__).with_name("make_test_library.py")
@@ -23,6 +24,16 @@ def test_every_command_is_registered(capsys):
     out = capsys.readouterr().out
     for name in ("inspect", "sync", "check", "tags", "cover", "undo", "gui", "playlist"):
         assert name in out
+
+
+def test_tags_set_accepts_voice_flags(card, tmp_path, monkeypatch):
+    monkeypatch.setenv("NEOPOD_COMPANION_HOME", str(tmp_path / "home"))
+    relative = editor.scan_tracks(card)[0][0]
+    assert main(["tags", "set", card, relative, "--narrator", "CLI Narrator",
+                 "--series", "CLI Series", "--series-part", "2", "--volume", "5"]) == 0
+    tags = dict(editor.scan_tracks(card))[relative]
+    assert (tags["narrator"], tags["series"], tags["series_part"], tags["volume"]) == (
+        "CLI Narrator", "CLI Series", "2", "5")
 
 
 def test_full_cli_flow(card, tmp_path, monkeypatch, capsys):

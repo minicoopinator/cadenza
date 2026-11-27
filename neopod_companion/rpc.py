@@ -163,7 +163,9 @@ def repair_card(params, emit):
 
 @method()
 def check_fingerprint(params, emit):
-    matches, computed, stored = core.check_fingerprint(params["path"])
+    matches, computed, stored = core.check_fingerprint(
+        params["path"], scope=params.get("scope", 0),
+        firmware_version=params.get("firmware_version"))
     return {"matches": bool(matches), "has_stored": stored is not None}
 
 
@@ -173,9 +175,10 @@ def build(params, emit):
         params["path"], library=params.get("library", True), covers=params.get("covers", True),
         fingerprint=params.get("fingerprint", True), dry_run=params.get("dry_run", False),
         allow_unmounted=params.get("allow_folder", False), progress=emit,
-        use_cache=params.get("use_cache", True), rebuild_cache=params.get("rebuild_cache", False))
+        use_cache=params.get("use_cache", True), rebuild_cache=params.get("rebuild_cache", False),
+        firmware_version=params.get("firmware_version"), scope=params.get("scope", 0))
     return {"tracks": report.tracks, "albums": report.albums, "artists": report.artists,
-            "playlists": report.playlists, "covers": report.covers,
+            "playlists": report.playlists, "covers": report.covers, "chapters": report.chapters,
             "albums_without_art": report.albums_without_art,
             "unreadable_tags": report.unreadable_tags,
             "playlist_problems": report.playlist_problems,
@@ -189,7 +192,9 @@ def library(params, emit):
     model, failures = core.load_model(params["path"])
     tracks = [{"path": t.path, "title": t.title, "artist": t.artist, "album": t.album,
                "album_artist": t.album_artist, "genre": t.genre, "year": t.year,
-               "disc": t.disc, "number": t.number, "duration_ms": t.duration_ms}
+               "disc": t.disc, "number": t.number, "duration_ms": t.duration_ms,
+               "narrator": t.narrator, "series": t.series, "series_part": t.series_part,
+               "volume": t.volume}
               for t in model.tracks]
     existing = playlists.list_playlists(params["path"], [t["path"] for t in tracks])
     return {"tracks": tracks, "unreadable": failures,

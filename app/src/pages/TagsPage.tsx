@@ -17,7 +17,22 @@ import { TAG_FIELDS, type CoverCurrentInfo, type CoverImageInfo, type TagField, 
 const LABEL: Record<TagField, string> = {
   title: "Title", artist: "Artist", albumartist: "Album artist", album: "Album",
   genre: "Genre", date: "Year", discnumber: "Disc", tracknumber: "Track",
+  narrator: "Narrator", series: "Series", series_part: "Series part", volume: "Volume",
 };
+
+type ContentKind = "music" | "audiobook" | "podcast";
+const CONTENT_PREFIXES: Record<Exclude<ContentKind, "music">, string[]> = {
+  audiobook: ["audiobooks/", "audiobook/"],
+  podcast: ["podcasts/", "podcast/"],
+};
+function contentKind(path: string): ContentKind {
+  const relative = path.replace(/^\/+/, "").toLowerCase();
+  for (const kind of ["audiobook", "podcast"] as const) {
+    if (CONTENT_PREFIXES[kind].some((prefix) => relative.startsWith(prefix))) return kind;
+  }
+  return "music";
+}
+const KIND_LABEL: Record<ContentKind, string> = { music: "Music", audiobook: "Audiobook", podcast: "Podcast" };
 const blank = Object.fromEntries(TAG_FIELDS.map((f) => [f, ""])) as Record<TagField, string>;
 
 function Tile({ title, src, note, children, active }: { title: string; src: string | null; note?: string; children?: React.ReactNode; active?: boolean }) {
@@ -47,6 +62,7 @@ function fmtDims(info: CoverImageInfo | null | undefined): string {
 export function TagsPage() {
   const { card, tagRows, tagsLoading, loadTags, invalidate } = useStore();
   const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<"all" | ContentKind>("all");
   const { view, setView, columns, cycleColumns } = useViewMode("tags-view");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [values, setValues] = useState<Record<TagField, string>>(blank);
@@ -72,8 +88,11 @@ export function TagsPage() {
   const rows = useMemo(() => {
     const q = query.toLowerCase().trim();
     const all = tagRows ?? [];
-    return q ? all.filter((r) => `${r.path} ${Object.values(r.tags).join(" ")}`.toLowerCase().includes(q)) : all;
-  }, [tagRows, query]);
+    return all.filter((r) => {
+      if (kind !== "all" && contentKind(r.path) !== kind) return false;
+      return !q || `${r.path} ${Object.values(r.tags).join(" ")}`.toLowerCase().includes(q);
+    });
+  }, [tagRows, query, kind]);
   const byPath = useMemo(() => new Map((tagRows ?? []).map((r) => [r.path, r])), [tagRows]);
   const picked: TagRow[] = useMemo(() => [...selected].map((p) => byPath.get(p)).filter((r): r is TagRow => !!r), [selected, byPath]);
   const albums = useMemo(() => groupByAlbum(rows), [rows]);
@@ -138,13 +157,17 @@ export function TagsPage() {
     catch (e) { toast.error((e as Error).message); }
   };
 
-  const field = (f: TagField, span = "") => (
-    <input
-      key={f} className={clsx("input", span)} value={values[f]} disabled={picked.length === 0}
-      placeholder={mixed.has(f) ? `${LABEL[f]} · multiple values` : LABEL[f]} aria-label={LABEL[f]}
-      onChange={(e) => edit(f, e.target.value)}
-    />
-  );
+  const field = (f: TagField, span = "") => {
+    const numeric = f === "series_part" || f === "volume";
+    return (
+      <input
+        key={f} className={clsx("input", span)} value={values[f]} disabled={picked.length === 0}
+        type={numeric ? "number" : "text"} min={numeric ? 0 : undefined} max={numeric ? 65535 : undefined}
+        placeholder={mixed.has(f) ? `${LABEL[f]} · multiple values` : LABEL[f]} aria-label={LABEL[f]}
+        onChange={(e) => edit(f, e.target.value)}
+      />
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 gap-4">
@@ -158,8 +181,18 @@ export function TagsPage() {
         </div>
         <div className="relative mb-3">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
-          <input ref={search} className="input !pl-9" placeholder="Search title, artist, album, genre or path" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <span className="kbd absolute right-3 top-1/2 -translate-y-1/2">Ctrl K</span>
+          <input ref={search} className="input !pl-9 !pr-24" placeholder="Search tags, narrator, series or path" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <select
+            aria-label="Content type"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg border border-white/[.10] bg-[#20232b] px-2 py-1 text-[11.5px] text-muted"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as "all" | ContentKind)}
+          >
+            <option value="all">All types</option>
+            <option value="music">Music</option>
+            <option value="audiobook">Audiobooks</option>
+            <option value="podcast">Podcasts</option>
+          </select>
         </div>
         {!card ? <Empty icon={<Tags className="size-6" />} title="Choose a card first" hint="Pick your SD card above to edit its tags." /> :
           tagsLoading && !tagRows ? <div className="flex flex-col gap-2">{Array.from({ length: 9 }, (_, i) => <div key={i} className="skeleton h-9" />)}</div> :
@@ -174,11 +207,16 @@ export function TagsPage() {
                   <>
                     <span className="font-medium">{r.tags.title || filename}</span>
                     {r.tags.artist && <span className="ml-2 text-[11.5px] text-muted">{r.tags.artist}</span>}
+                    {contentKind(r.path) !== "music" && (
+                      <span className="ml-2 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] text-accent-hi">
+                        {KIND_LABEL[contentKind(r.path)]}
+                      </span>
+                    )}
                   </>
                 )}
                 renderMeta={(r) => (
                   <span>
-                    {[r.tags.album, r.tags.genre, r.tags.date.slice(0, 4)].filter(Boolean).join(" · ")}
+                    {[r.tags.album, r.tags.narrator, r.tags.series, r.tags.genre, r.tags.date.slice(0, 4)].filter(Boolean).join(" · ")}
                   </span>
                 )}
                 empty={<Empty icon={<Tags className="size-6" />} title={tagRows?.length ? "No matches" : "No music found"} hint={tagRows?.length ? "Try a different search." : undefined} />}
@@ -194,10 +232,16 @@ export function TagsPage() {
                   <>
                     <span className="font-medium">{r.tags.title || r.path.split("/").pop()}</span>
                     {r.tags.artist && <span className="ml-1.5 text-faint">— {r.tags.artist}</span>}
+                    {contentKind(r.path) !== "music" && (
+                      <span className="ml-1.5 text-[10px] text-accent-hi">{KIND_LABEL[contentKind(r.path)]}</span>
+                    )}
                   </>
                 )}
-                renderTrackMeta={(r) => r.tags.tracknumber
-                  ? <span className="shrink-0 tabular-nums text-faint">{r.tags.tracknumber}</span> : null}
+                renderTrackMeta={(r) => r.tags.series_part || r.tags.volume || r.tags.tracknumber
+                  ? <span className="shrink-0 tabular-nums text-faint">
+                      {[r.tags.series_part && `Part ${r.tags.series_part}`,
+                        r.tags.volume && `Vol ${r.tags.volume}`, r.tags.tracknumber].filter(Boolean).join(" · ")}
+                    </span> : null}
                 empty={<Empty icon={<Tags className="size-6" />} title={tagRows?.length ? "No matches" : "No music found"} hint={tagRows?.length ? "Try a different search." : undefined} />}
               />
             )}
@@ -219,7 +263,12 @@ export function TagsPage() {
             {field("album", "col-span-2")}{field("genre")}
             {field("date")}{field("discnumber")}{field("tracknumber")}
           </div>
-          <p className="text-[11.5px] text-muted">Only fields you change are written. Clear a field and apply to remove it.</p>
+          <div className="mt-1 text-[12px] font-medium text-muted">Audiobook &amp; podcast</div>
+          <div className="grid grid-cols-3 gap-2">
+            {field("narrator", "col-span-3")}{field("series", "col-span-3")}
+            {field("series_part")}{field("volume")}
+          </div>
+          <p className="text-[11.5px] text-muted">Only fields you change are written. Clear a field and apply to remove it. Content type comes from the folder path.</p>
 
           <div className="mt-1 flex gap-3">
             <Tile title="Current" src={current?.image ?? null} note={picked.length ? (current?.active ? fmtDims(current.active) : "no art") : undefined}>
