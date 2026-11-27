@@ -1,0 +1,127 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", "Inter", "SF Pro Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --color-ink: #101114;
+  --color-text: #f2f2f5;
+  --color-muted: #8e8e96;
+  --color-faint: #62626a;
+  --color-accent: #2260d0;
+  --color-accent-hi: #5291f0;
+  --color-good: #5fd488;
+  --color-warn: #e6b85c;
+  --color-bad: #ff7b72;
+}
+
+:root { color-scheme: dark; }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-ink: #eef2f8;
+  --color-text: #151821;
+  --color-muted: #565d6e;
+  --color-faint: #7c8496;
+  --color-accent: #1d5bd6;
+  --color-accent-hi: #2b70f0;
+  --color-good: #18864b;
+  --color-warn: #a66b00;
+  --color-bad: #c93b32;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--color-text);
+  background: transparent;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+input, textarea { user-select: text; }
+::selection { background: rgba(82, 145, 240, 0.45); }
+
+/* Window background: glows behind the glass. Opaque unless the OS provides vibrancy. */
+.app-bg {
+  position: fixed; inset: 0; z-index: -1;
+  background:
+    radial-gradient(60% 55% at 8% 0%, rgba(34, 96, 208, 0.50), transparent 70%),
+    radial-gradient(55% 60% at 100% 100%, rgba(115, 54, 201, 0.40), transparent 70%),
+    radial-gradient(35% 40% at 85% 6%, rgba(0, 124, 131, 0.30), transparent 70%),
+    var(--color-ink);
+}
+.app-bg[data-vibrant="true"] {
+  background:
+    radial-gradient(60% 55% at 8% 0%, rgba(34, 96, 208, 0.30), transparent 70%),
+    radial-gradient(55% 60% at 100% 100%, rgba(115, 54, 201, 0.24), transparent 70%),
+    rgba(16, 17, 20, 0.55);
+}
+:root[data-theme="light"] .app-bg {
+  background:
+    radial-gradient(60% 55% at 8% 0%, rgba(82, 145, 240, 0.22), transparent 70%),
+    radial-gradient(55% 60% at 100% 100%, rgba(145, 110, 230, 0.16), transparent 70%),
+    radial-gradient(35% 40% at 85% 6%, rgba(40, 175, 180, 0.14), transparent 70%),
+    var(--color-ink);
+}
+
+.glass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035));
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 24px 48px -24px rgba(0, 0, 0, 0.65);
+  border-radius: 20px;
+}
+.glass-inset {
+  background: rgba(0, 0, 0, 0.26);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 14px;
+}
+:root[data-theme="light"] .glass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.68));
+  border: 1px solid rgba(20, 28, 45, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 18px 40px -24px rgba(15, 23, 42, 0.25);
+}
+:root[data-theme="light"] .glass-inset {
+  background: rgba(20, 28, 45, 0.045);
+  border: 1px solid rgba(20, 28, 45, 0.08);
+}
+:root[data-theme="light"] .input {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(20, 28, 45, 0.14);
+}
+:root[data-theme="light"] .input:hover { background: rgba(255, 255, 255, 0.92); }
+:root[data-theme="light"] .kbd {
+  background: rgba(20, 28, 45, 0.06);
+  border-color: rgba(20, 28, 45, 0.12);
+}
+:root[data-theme="light"] .scroll { scrollbar-color: rgba(20, 28, 45, 0.22) transparent; }
+:root[data-theme="light"] .scroll::-webkit-scrollbar-thumb { background: rgba(20, 28, 45, 0.2); }
+
+.input {
+  width: 100%; border-radius: 12px; padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: var(--color-text); outline: none;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.input::placeholder { color: var(--color-faint); }
+.input:hover { background: rgba(255, 255, 255, 0.08); }
+.input:focus { border-color: var(--color-accent-hi); box-shadow: 0 0 0 3px rgba(82, 145, 240, 0.22); }
+
+.scroll { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.2) transparent; }
+.scroll::-webkit-scrollbar { width: 9px; height: 9px; }
+.scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+.scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); background-clip: padding-box; }
+
+.kbd {
+  font-family: var(--font-mono); font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--color-muted);
+}
+
+@keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+.skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,.04) 25%, rgba(255,255,255,.10) 50%, rgba(255,255,255,.04) 75%);
+  background-size: 200% 100%; animation: shimmer 1.4s infinite linear; border-radius: 10px;
+}
+@media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

@@ -1,0 +1,223 @@
+import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "framer-motion";
+import { CheckCircle2, ChevronDown, Hammer, OctagonX, ScanSearch, Sparkles, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import clsx from "clsx";
+import { Button, Chip, Empty, Glass, Switch, formatBytes } from "../components/ui";
+import { core } from "../lib/core";
+import { useStore } from "../lib/store";
+import type { BuildReport } from "../lib/types";
+
+function Counter({ to }: { to: number }) {
+  const value = useMotionValue(0);
+  const text = useTransform(value, (v) => Math.round(v).toLocaleString());
+  useEffect(() => { const c = animate(value, to, { duration: 0.8, ease: "easeOut" }); return () => c.stop(); }, [to, value]);
+  return <motion.span>{text}</motion.span>;
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-2xl border border-white/[.09] bg-white/[.05] px-4 py-3.5">
+      <div className="text-[24px] font-semibold leading-none tabular-nums"><Counter to={value} /></div>
+      <div className="mt-1.5 text-[12px] text-muted">{label}</div>
+    </div>
+  );
+}
+
+function Report({ report, dry }: { report: BuildReport; dry: boolean }) {
+  const c = report.cache;
+  const reused = (c.tracks_reused ?? 0) + (c.covers_reused ?? 0);
+  const total = reused + (c.tracks_read ?? 0) + (c.covers_rendered ?? 0);
+  const problems = Object.entries(report.playlist_problems);
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <div className="grid size-10 place-items-center rounded-xl bg-good/15 text-good"><CheckCircle2 className="size-5" /></div>
+        <div>
+          <div className="text-[15px] font-semibold">{dry ? "Dry run finished — nothing was written" : "Card is ready"}</div>
+          <div className="text-[12px] text-muted">Finished in {report.seconds.toFixed(1)} s{!dry && " · eject the card safely before using it"}</div>
+        </div>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        <Stat label="Tracks" value={report.tracks} />
+        <Stat label="Albums" value={report.albums} />
+        <Stat label="Artists" value={report.artists} />
+        <Stat label="Playlists" value={report.playlists} />
+        <Stat label="Covers" value={report.covers} />
+        <Stat label="Without art" value={report.albums_without_art.length} />
+      </div>
+      {total > 0 && (
+        <div>
+          <div className="mb-1.5 flex justify-between text-[12px] text-muted">
+            <span className="flex items-center gap-1.5"><Sparkles className="size-3.5" />Fast rebuild</span>
+            <span>{reused.toLocaleString()} of {total.toLocaleString()} reused</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+            <motion.div className="h-full rounded-full bg-gradient-to-r from-accent to-[#7cc4ff]" initial={{ width: 0 }} animate={{ width: `${(reused / total) * 100}%` }} transition={{ duration: 0.8 }} />
+          </div>
+        </div>
+      )}
+      {!dry && !report.fingerprint_recorded && (
+        <div className="flex gap-2 rounded-xl border border-warn/30 bg-warn/10 px-3.5 py-3 text-[12.5px] text-warn">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />No fingerprint was recorded, so the player will scan the card once.
+        </div>
+      )}
+      {(report.unreadable_tags.length > 0 || problems.length > 0) && (
+        <details className="rounded-xl border border-white/10 bg-white/[.04] px-3.5 py-3 text-[12.5px]">
+          <summary className="cursor-pointer text-warn">{report.unreadable_tags.length + problems.length} things need attention</summary>
+          <ul className="mt-2 space-y-1 text-muted">
+            {report.unreadable_tags.slice(0, 20).map((u) => <li key={u}>Skipped: {u}</li>)}
+            {problems.map(([name, n]) => <li key={name}>Playlist “{name}”: {n} entries not found</li>)}
+          </ul>
+        </details>
+      )}
+    </motion.div>
+  );
+}
+
+function logTone(line: string) {
+  if (/skipped|not found|error/i.test(line)) return "text-warn";
+  if (/^\s*\d+ (tracks|covers)|wrote|written/i.test(line)) return "text-good";
+  return "text-[#c9c9d1]";
+}
+
+export function BuildPage() {
+  const { card, info, refreshInfo, invalidate } = useStore();
+  const [opts, setOpts] = useState({ library: true, covers: true, fingerprint: true,
+    use_cache: true, rebuild_cache: false, allow_folder: false });
+  const [advanced, setAdvanced] = useState(false);
+  const [busy, setBusy] = useState<null | "build" | "dry" | "check">(null);
+  const [log, setLog] = useState<string[]>([]);
+  const [report, setReport] = useState<{ data: BuildReport; dry: boolean } | null>(null);
+  const [tab, setTab] = useState<"result" | "log">("log");
+  const logRef = useRef<HTMLDivElement>(null);
+  const requestId = useRef<number | null>(null);
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [log]);
+
+  const files = info?.files ?? {};
+  const fileTone = (n: number | null | undefined) => (n ? "good" : "warn") as "good" | "warn";
+
+  const run = async (dry: boolean) => {
+    if (!card) return toast.info("Choose the card first");
+    setBusy(dry ? "dry" : "build"); setLog([]); setReport(null); setTab("log");
+    requestId.current = null;
+    try {
+      const data = await core.build(
+        { path: card, ...opts, dry_run: dry },
+        (line) => setLog((l) => [...l, line]),
+        (id) => { requestId.current = id; },
+      );
+      setReport({ data, dry }); setTab("result");
+      toast.success(dry ? "Dry run finished" : `Card ready — ${data.tracks.toLocaleString()} tracks`);
+      if (!dry) { invalidate(); await refreshInfo(); }
+    } catch (e) {
+      const message = (e as Error).message;
+      toast.error(message);
+      setLog((l) => [...l, message === "cancelled" ? "Build cancelled" : `Error: ${message}`]);
+    }
+    finally {
+      requestId.current = null;
+      setOpts((current) => ({ ...current, rebuild_cache: false }));
+      setBusy(null);
+    }
+  };
+
+  const check = async () => {
+    if (!card) return toast.info("Choose the card first");
+    setBusy("check");
+    try {
+      const r = await core.checkFingerprint(card);
+      if (r.matches) toast.success("Fingerprint matches — the player won't rescan");
+      else toast.warning(r.has_stored ? "Fingerprint doesn't match — the player will rescan" : "No fingerprint on the card yet");
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4">
+      <Glass className="px-6 py-5">
+        <div className="mb-4 flex items-end justify-between">
+          <div>
+            <h1 className="text-[24px] font-semibold leading-tight">Prepare your card</h1>
+            <p className="mt-1 text-muted">Index your music on this computer so the player doesn’t have to.</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-5 gap-3">
+          <Chip label="File system" value={info ? info.file_system : "—"} tone={info ? (info.supported ? "good" : "warn") : undefined} />
+          <Chip label="Free space" value={info ? formatBytes(info.free_bytes) : "—"} />
+          <Chip label="library.db" value={info ? (files["library.db"] ? formatBytes(files["library.db"]) : "missing") : "—"} tone={info ? fileTone(files["library.db"]) : undefined} />
+          <Chip label="covers.bin" value={info ? (files["covers.bin"] ? formatBytes(files["covers.bin"]) : "missing") : "—"} tone={info ? fileTone(files["covers.bin"]) : undefined} />
+          <Chip label="scan.bin" value={info ? (files["scan.bin"] ? "present" : "missing") : "—"} tone={info ? fileTone(files["scan.bin"]) : undefined} />
+        </div>
+        {info?.caveat && <p className="mt-3 text-[12.5px] text-warn">{info.caveat.charAt(0).toUpperCase() + info.caveat.slice(1)}</p>}
+      </Glass>
+
+      <div className="flex min-h-0 flex-1 gap-4">
+        <Glass className="flex w-[340px] shrink-0 flex-col p-5">
+          <div className="scroll min-h-0 flex-1 overflow-y-auto pr-1">
+          <div className="divide-y divide-white/[.07]">
+            <Switch title="Library" detail="Index tracks, albums and artists" checked={opts.library} onChange={(v) => setOpts({ ...opts, library: v })} />
+            <Switch title="Covers" detail="Build 128 × 128 and 64 × 64 art" checked={opts.covers} onChange={(v) => setOpts({ ...opts, covers: v })} />
+            <Switch title="Fingerprint" detail="Lets the player skip its own scan" checked={opts.fingerprint} onChange={(v) => setOpts({ ...opts, fingerprint: v })} />
+            <Switch title="Fast rebuild" detail="Reuse results for unchanged files" checked={opts.use_cache} onChange={(v) => setOpts({ ...opts, use_cache: v })} />
+          </div>
+          <button onClick={() => setAdvanced(!advanced)} className="mt-3 flex cursor-pointer items-center gap-1.5 text-[12px] text-muted hover:text-text">
+            <ChevronDown className={clsx("size-3.5 transition", advanced && "rotate-180")} />Advanced
+          </button>
+          <AnimatePresence initial={false}>
+            {advanced && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                <Switch title="Rebuild cache" detail="Discard cached results once, then fill them again"
+                  checked={opts.rebuild_cache} disabled={!opts.use_cache}
+                  onChange={(v) => setOpts({ ...opts, rebuild_cache: v })} />
+                <Switch title="Plain folder" detail="Testing only — skips the card check" checked={opts.allow_folder} onChange={(v) => setOpts({ ...opts, allow_folder: v })} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+          </div>
+          <div className="flex shrink-0 flex-col gap-2.5 pt-4">
+            <Button variant="primary" size="lg" loading={busy === "build"} disabled={busy !== null || !card} icon={<Hammer className="size-[18px]" />} onClick={() => run(false)}>
+              {busy === "build" ? "Building…" : "Build library"}
+            </Button>
+            <div className="grid grid-cols-2 gap-2.5">
+              <Button loading={busy === "dry"} disabled={busy !== null || !card} onClick={() => run(true)}>Dry run</Button>
+              <Button loading={busy === "check"} disabled={busy !== null || !card} icon={<ScanSearch className="size-4" />} onClick={check}>Check</Button>
+            </div>
+            {(busy === "build" || busy === "dry") && (
+              <Button icon={<OctagonX className="size-4" />} disabled={requestId.current === null}
+                onClick={() => requestId.current !== null && void core.cancel(requestId.current).catch(() => {})}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        </Glass>
+
+        <Glass className="flex min-w-0 flex-1 flex-col p-5">
+          <div className="mb-3 flex items-center gap-1 rounded-xl bg-black/25 p-1 self-start">
+            {(["result", "log"] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={clsx("relative cursor-pointer rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium capitalize transition", tab === t ? "text-text" : "text-muted hover:text-text")}>
+                {tab === t && <motion.span layoutId="build-tab" className="absolute inset-0 rounded-lg bg-white/10" />}
+                <span className="relative">{t === "log" ? "Activity" : "Result"}</span>
+              </button>
+            ))}
+          </div>
+          <div className="scroll min-h-0 flex-1 overflow-y-auto">
+            {tab === "result" ? (
+              report ? <Report report={report.data} dry={report.dry} /> :
+                <Empty icon={<Hammer className="size-6" />} title="Nothing built yet" hint="Run a build and the summary appears here." />
+            ) : (
+              <div ref={logRef} className="scroll glass-inset h-full overflow-y-auto p-3.5 font-mono text-[12px] leading-relaxed">
+                {log.length === 0 ? <span className="text-faint">{busy ? "Starting…" : "Activity appears here while a build runs."}</span> :
+                  log.map((l, i) => <div key={i} className={logTone(l)}>{l}</div>)}
+              </div>
+            )}
+          </div>
+          {busy === "build" && (
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <motion.div className="h-full w-1/3 rounded-full bg-gradient-to-r from-accent to-[#7cc4ff]" animate={{ x: ["-100%", "300%"] }} transition={{ repeat: Infinity, duration: 1.3, ease: "easeInOut" }} />
+            </div>
+          )}
+        </Glass>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,330 @@
+# DAPSync
+
+DAPSync (the NeoPod Companion core) prepares an SD card for **NeoPod-based custom firmware** on
+the Fosi Audio DAP Neo. It builds the player's library on your computer, so the player doesn't
+have to scan on the device, and it gives you proper tools for tags, covers, playlists, lyrics and
+card tidying.
+
+> **Status: pre-release.** Everything below is tested on Linux against generated libraries
+> (`python -m pytest`; the legacy Qt window is opt-in via `NEOPOD_TEST_GUI=1`).
+> **Not yet tested on a real SD card, the real player, or on Windows/macOS.** Work on a copy of
+> your library first and keep a backup of anything you care about.
+
+Contents: [Features](#features) · [User guide](#user-guide) · [Planned features](#planned-and-proposed-features) · [Command line](#command-line) · [Installing and building](#installing-and-building) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
+
+---
+
+## Features
+
+### Current
+
+**Build** — creates the three files the player reads from the card's `.echo` folder:
+`library.db` (artists, albums, tracks, genres, playlists), `covers.bin` (128×128 and 64×64
+RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan).
+- Uses NeoPod's own tools, vendored unchanged (GPL-3.0, commit `783d749`), so output matches the
+  firmware byte for byte.
+- **Dry run** shows what would be written without touching the card.
+- **Check** tells you whether the player would rescan (does the stored fingerprint still match?).
+- **Incremental**: tags are cached per file and cover renders per image, so a rebuild after a
+  small change takes about a second instead of tens of seconds. Output is identical to an
+  uncached build.
+- Reports tracks, albums, artists, playlists, covers, albums with no art, unreadable files and
+  playlist entries that don't resolve.
+- Shows free space and warns about unsupported file systems.
+
+**Playlists and mixtapes** — build `.m3u8` playlists from *any* tracks.
+- Search the whole library, add tracks (select, Shift-click a range, double-click), drag to
+  reorder, save.
+- Open and edit existing playlists; replacing one backs the old version up first.
+- Entries that point at missing files are flagged.
+
+**Tags & covers** — edit tags and album art for one track or many at once.
+- Fields: title, artist, album artist, album, genre, year, disc, track.
+- Multi-select shows shared values and marks differing ones "multiple values"; only fields you
+  change are written.
+- Cover art: drop or choose an image. A **device view** shows exactly what the player will
+  display (centre-cropped, dithered to RGB565). Embed in the files, write `cover.jpg` into each
+  album folder, or both.
+- Formats: MP3, FLAC, M4A for tags and embedded art. Ogg/Opus tags can be edited but art must go
+  in a folder cover.
+- Switch between a folder list and an album grid with cover thumbnails; the **Grid** button cycles
+  between 3 and 4 columns. Track selections contain only tracks — selecting a range never adds the
+  artist/album folder rows.
+- **Safe by design:** each file is edited as a hidden temporary copy, verified by re-reading
+  (tags, audio stream, embedded art), then swapped in. Originals are backed up on your computer,
+  outside the card. **Undo** restores them.
+
+**Lyrics** — edit plain or synced (LRC) lyrics per track.
+- Save embedded in the file (ID3 USLT, Vorbis LYRICS, MP4 ©lyr), as a `.lrc` file beside the
+  song, or both. `.lrc` works for every format; embedding for MP3, FLAC and M4A.
+- Tracks are grouped by album (in track order); each album shows its track count and how many
+  tracks have lyrics. Switch between a grouped list and an album grid with cover thumbnails
+  (**Grid** cycles between 3 and 4 columns), and remove lyrics from many tracks at once.
+- Backed up and undoable like tag edits.
+- **Fetch from LRCLIB** using the track's tags and duration; the result is shown for review before
+  you save it. This is opt-in and sends metadata to lrclib.net.
+- **Import album** looks up every track on an album and saves the matches as one undoable
+  operation, with a progress line and Cancel while it runs. Tracks with no match or a failed
+  lookup are left untouched and reported afterwards.
+- **The player firmware doesn't display lyrics yet** (`.lrc` is "todo" on NeoPod's roadmap).
+  Lyrics are stored in standard places so they work once it does, and in other players now.
+
+**Cleanup** — find and remove clutter from the card.
+- Finds OS metadata (`.DS_Store`, `Thumbs.db`, `._*`, `.Trashes`…), leftover temp files, rip
+  logs / `.nfo` / `.url` / `.cue` files, `.lrc` files with no matching song, and empty folders.
+- Preview first, untick anything you want to keep. Nothing is deleted outright: items move to a
+  backup on your computer and **Undo** restores them, folders included.
+- Never lists music, covers, playlists, the player's `.echo` folder or Windows' System Volume
+  Information.
+
+**The app itself**
+- Tauri 2 desktop app with a glass interface (real blur; Mica/acrylic on Windows, vibrancy on
+  macOS, CSS fallback on Linux).
+- Card picker with detection of removable drives, file-system check, and remembered selection.
+- **About** page with links to Fosi Audio's DAP Neo product page, Fosi Audio and the NeoPod
+  firmware, version info and notices (independent project, not endorsed by Fosi Audio). It falls
+  back to a text wordmark and generic player illustration if the images in `app/public/brand/`
+  are removed; replace those samples with artwork you are licensed to redistribute.
+- Keyboard: **Ctrl/Cmd+1–6** switch pages, **Ctrl/Cmd+K** searches on Tags & covers.
+- Command-line interface for scripting (see [Command line](#command-line)).
+
+### Limits to know about
+
+- Not tested on real hardware yet; format parity depends on the vendored NeoPod commit (if the
+  firmware's library version changes, the three tools must be re-vendored).
+- Lyrics, Cleanup and the Tauri-specific parts (native dialogs, drag-drop, window effects) have
+  only been exercised in a browser against the real core, not inside the packaged app.
+- Windows and macOS builds haven't been made yet.
+- Lyrics and Cleanup have no command-line equivalent yet.
+
+---
+
+## User guide
+
+### First run
+
+1. Insert the SD card (or point the app at a folder of music for testing).
+2. At the top, click **Choose** and pick the card's root, or select it from the detected drives.
+   The app shows the file system and which player files already exist.
+3. Use the pages in the sidebar. The dot at the bottom left shows whether the core is connected.
+
+The golden rule: **edit first, Build last, then eject safely.** The player only sees changes
+after a Build.
+
+### Build
+
+1. Open **Build** (Ctrl+1).
+2. Leave library, covers and fingerprint ticked (the defaults).
+3. Optional: **Dry run** to see the report without writing; **Check** to see if a rebuild is
+   even needed.
+4. Click **Build library**. Progress appears in **Activity**.
+5. Read the report: albums without art and unreadable files are the things worth fixing, using
+   Tags & covers.
+6. Eject the card safely and put it in the player.
+
+*Advanced* holds the cache options (ignore or rebuild it) and **Plain folder**, which lets you
+build into an ordinary folder for testing. Don't use it on a real card.
+
+### Playlists and mixtapes
+
+1. Open **Playlists** (Ctrl+2). The library appears on one side, your playlists on the other.
+2. For a **mixtape**, search for songs, select them (click, Shift-click, Ctrl-click) and press
+   **Add selected**, or double-click a song. Drag tracks in the playlist to reorder them.
+3. Type a name and press **Save .m3u8**. If the name exists you'll be asked before replacing it;
+   the old version is backed up.
+4. Select a saved playlist to open and edit it. Entries marked missing point at files that
+   aren't on the card.
+
+Rebuild afterwards so the player's library includes the playlist.
+
+### Tags & covers
+
+1. Open **Tags & covers** (Ctrl+3). Search (Ctrl+K), then select one or more tracks.
+2. Edit fields on the right. With several tracks selected, an empty box labelled "multiple
+   values" means they differ; leave it alone to keep each track's own value, or type to set them
+   all. Clear a field you changed to remove that tag.
+3. For art, drop an image on the right-hand tile or click **Drop or choose**. Compare the
+   **Current** tile with **New · device view**. Choose **Embed in the files** and/or **Write
+   cover.jpg**.
+4. Press **Apply to selection**, confirm, done. A message appears with **Undo**.
+
+Tip: select a whole album (click the first track, Shift-click the last) to fix its genre, year
+and cover in one go.
+
+### Lyrics
+
+1. Open **Lyrics** (Ctrl+4). Tracks are grouped by album; expand an album and select a track.
+2. Paste lyrics. Plain text and synced lines like `[00:12.40] First line` are both fine; the
+   app tells you which it sees.
+3. Choose where to save: **Both**, **Embedded**, or **.lrc file**.
+4. Press **Save lyrics**. Use **Undo** to revert.
+
+For a whole album, choose **Import album** in its header. It fetches from LRCLIB using the
+selected save mode and shows a summary (saved / not found / skipped) when it finishes. Use **Undo**
+to revert the whole import. To strip lyrics, select several tracks and choose **Remove lyrics**.
+
+### Cleanup
+
+1. Open **Cleanup** (Ctrl+5). The card is scanned automatically.
+2. Use the category chips to narrow the list; everything is pre-selected, so untick or use
+   **Select none** and tick only what you want gone.
+3. Press **Clean up** and confirm. The summary shows space freed, with **Undo** if you change
+   your mind.
+
+### Undo and backups
+
+Every change to your files (tags, covers, lyrics, cleanup, replaced playlists) is backed up
+first in `~/.neopod-companion/backups` on your computer, never on the card. **Undo** restores
+the most recent change; undo repeatedly to go further back. Backups for a change are removed
+once it's undone.
+
+### Tips
+
+- Rebuilds are quick after the first one; don't be afraid to Build often.
+- Fix "albums without art" from the Build report using Tags & covers, then Build again.
+- If the player still rescans, run **Check**: files modified on another computer after the
+  build change the fingerprint.
+
+---
+
+## Planned and proposed features
+
+Nothing here is built. Rough priority within each group; the first group is about trust, not
+features.
+
+### Verification (before anything else)
+- Run and test as a packaged Tauri app: native dialogs, drag-drop, sidecar start-up.
+- Test against a real SD card and the real DAP Neo, starting from a copy of a real library.
+- Build and sign installers for Windows and macOS.
+
+### Library and tag tools
+- **Bulk tag tools:** rename from filename patterns, title-case fixes, genre normalisation,
+  fill album artist from artist.
+- **Duplicate and problem finder:** duplicate tracks, missing covers, inconsistent artist
+  spellings, unreadable files (review list, no automatic removal).
+- **Smart playlists:** rules such as "recently added", "genre is Jazz and year before 1980",
+  "no lyrics yet", regenerated at Build.
+- **Audiobook and podcast fields** (type, series, bookmarks) to match the firmware's shelves.
+
+### Online helpers (opt-in, since they send metadata out)
+- **Cover search** from MusicBrainz / Cover Art Archive, with preview before applying.
+
+### Card and device
+- **Card-change and safe-eject handling:** detect removal or swaps, warn before closing
+  mid-write.
+- **Backup and restore** of playlists, edits and settings, with a one-click card rescue.
+- **Device config sync:** edit player settings (EQ, theme, sort order) on the PC and write them
+  to the card.
+- **Version check** between companion and firmware so mismatches give a clear message.
+- **Device profiles** if other NeoPod-based players are supported later.
+
+### Firmware-side (separate project)
+- **Lyrics display** on the player (`.lrc` reader and screen layout). This is what makes the
+  Lyrics page pay off on the device.
+
+### App polish
+- Settings page (backup location, cache size and clearing, reduce-transparency option).
+- Accessibility pass: focus order, screen-reader labels, high-contrast mode.
+- "Copy diagnostics" and a log viewer for bug reports.
+- CI running tests and Tauri builds on Windows, macOS and Linux.
+- Auto-update via Tauri's updater (needs a signing key and a host for releases).
+- Command-line equivalents for Lyrics and Cleanup.
+- Retire the old Qt window.
+
+---
+
+## Command line
+
+The same core is available without the app:
+
+```
+python -m neopod_companion inspect E:\
+python -m neopod_companion sync E:\             # library.db + covers.bin + scan.bin
+python -m neopod_companion sync E:\ --no-cache  # ignore the cache (--rebuild-cache discards it)
+python -m neopod_companion check E:\            # will the player rescan?
+
+python -m neopod_companion playlist new E:\ "Jazz" --genre Jazz    # --replace to overwrite
+python -m neopod_companion playlist validate E:\
+
+python -m neopod_companion tags show E:\ --filter beatles
+python -m neopod_companion tags set E:\ --where-album "Abbey Road" --genre Rock --date 1969
+python -m neopod_companion cover set E:\ --where-album "Abbey Road" --image art.png --folder
+python -m neopod_companion undo                 # undo the last edit
+```
+
+`sync` also takes `--dry-run`, `--no-covers`, `--covers-only`, `--no-fingerprint` and
+`--allow-folder` (plain folders, testing only).
+`python -m neopod_companion serve` runs the JSON-lines service the desktop app uses.
+
+---
+
+## Installing and building
+
+Requirements: Python 3.10+ with `pillow` and `mutagen`; for the desktop app also Node 20+, Rust
+(stable) and the Tauri system libraries (WebKitGTK on Linux).
+
+```
+pip install pillow mutagen          # core and command line
+
+cd app && npm install
+npm run tauri dev                   # development: runs `python3 -m neopod_companion serve`
+sh scripts/build-core.sh            # release: freeze the Python core into src-tauri/binaries/
+npm run tauri build                 # installer for this operating system
+```
+
+UI work without Rust: run `npm run bridge` in one terminal and `npm run dev` in another, then
+open http://localhost:1420.
+
+Tests: `python -m pytest` from the project root. They generate small MP3 fixtures with `ffmpeg`,
+`mutagen` and Pillow. Set `NEOPOD_TEST_GUI=1` to opt into the legacy Qt window test (also needs
+`PySide6-Essentials`); it is skipped in a normal run.
+
+The older Qt window (`python -m neopod_companion gui`, needs `PySide6-Essentials`) still works
+but is superseded by the Tauri app.
+
+### Release checks
+
+Before calling a build release-ready:
+
+1. Freeze the core for this host with `sh scripts/build-core.sh`, then check the sidecar replies:
+   `printf '{"id":1,"method":"ping","params":{}}\n' | app/src-tauri/binaries/neopod-core-<target-triple> serve`.
+2. Run the tests and `cd app && npm run typecheck && npm run tauri build`.
+3. On a **copy** of a real library, pick the card root, confirm the file system, build with all
+   three outputs, and run **Check**.
+4. Eject safely, put the card in the player and confirm it does not rescan, then check a few
+   albums, covers and playlists on the device. Repeat with FAT32 and exFAT cards.
+5. Smoke-test native dialogs, drag-and-drop and window effects in the packaged app on each
+   operating system you ship.
+
+---
+
+## How it works
+
+- **Core (Python):** build, cache, tag/cover/lyrics editing, playlists, cleanup, all in
+  `neopod_companion/`. NeoPod's `library_index.py`, `cover_export.py`, `echo_sync.py` and
+  `tag_skim.py` live unchanged in `neopod_companion/vendor/`.
+- **Desktop shell (Tauri 2 + Rust):** starts the core as a sidecar and relays JSON-lines
+  requests and progress events; adds native dialogs, drag-drop and window effects.
+- **Interface (React, TypeScript, Tailwind):** in `app/src/`.
+- **Data on your computer** (`~/.neopod-companion/`, or `NEOPOD_COMPANION_HOME`): `backups/`,
+  `cache/`, `crash.log` (old Qt window).
+- **Cache details:** tags keyed by path + size + modified time; covers by image hash; cleared
+  automatically if any vendored tool (`library_index.py`, `tag_skim.py`, `cover_export.py`,
+  `echo_sync.py`) changes. Files modified in the last few seconds are always re-read because FAT
+  timestamps are coarse.
+
+## Troubleshooting
+
+- **"Core offline":** the Python core didn't start. In development check Python and
+  `PYTHONPATH`; in a release build, run `scripts/build-core.sh` before `tauri build`.
+- **Player still rescans:** run Check on Build; make sure you Built after your last change and
+  didn't edit the card elsewhere afterwards.
+- **Card not detected:** use **Choose** and pick its root folder.
+- **A file was skipped when editing:** the message shows why (unsupported format, unreadable
+  file). Nothing was changed for that file.
+- **Something went wrong in an edit:** press **Undo**; backups are in
+  `~/.neopod-companion/backups`.
+
+## Licence
+
+GPL-3.0-or-later, as the vendored NeoPod code requires.

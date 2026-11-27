@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Frontend / Tauri build output
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+
+# Local noise
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

@@ -1,0 +1,10 @@
+import { chromium } from "playwright-core";
+const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+const errs = []; p.on("pageerror", (e) => errs.push(String(e)));
+await p.addInitScript(() => localStorage.setItem("card", "/tmp/uicard"));
+await p.goto("http://127.0.0.1:1420"); await p.waitForSelector("text=Core connected"); await p.waitForTimeout(800);
+await p.keyboard.press("Control+6"); await p.waitForSelector("text=View on fosiaudio.com"); await p.waitForTimeout(500);
+await p.screenshot({ path: "/tmp/appshots/12-about.png" });
+const [popup] = await Promise.all([p.waitForEvent("popup"), p.click("text=Fosi Audio DAP Neo — product page")]);
+console.log("opens:", popup.url()); console.log(errs.length ? errs : "no page errors"); await b.close();
