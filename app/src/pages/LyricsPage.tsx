@@ -155,7 +155,7 @@ export function LyricsPage() {
         toast.info("No lyrics imported", { description: details || "LRCLIB had no usable matches." });
       }
     } catch (e) {
-      if ((e as { code?: string }).code === "cancelled") toast.info("Album import cancelled");
+      if ((e as { code?: string }).code === "cancelled") toast.info("Lyrics import cancelled");
       else toast.error((e as Error).message);
     } finally {
       setImporting((current) => { const next = new Set(current); next.delete(group.key); return next; });
@@ -185,9 +185,9 @@ export function LyricsPage() {
         )}
         <Button size="sm" variant="subtle" loading={busy} disabled={otherBusy}
           icon={!busy ? <Download className="size-3.5" /> : undefined}
-          title="Look up every track on this album at LRCLIB"
+          title="Look up lyrics for every track on this album at LRCLIB"
           onClick={(e) => { e.stopPropagation(); setConfirmAlbum(group); }}>
-          {busy ? "Importing…" : "Import album"}
+          {busy ? "Importing lyrics…" : "Import lyrics"}
         </Button>
       </div>
     );
@@ -323,7 +323,7 @@ export function LyricsPage() {
         body={<>Lyrics are removed from the {mode === "lrc" ? ".lrc files" : mode === "embed" ? "tags" : "tags and .lrc files"}. Originals are backed up and can be undone.</>}
         onConfirm={() => void run(Object.fromEntries([...selected].map((p) => [p, ""])), "Removed lyrics")} />
 
-      <ConfirmDialog open={confirmAlbum !== null} onOpenChange={(open) => { if (!open) setConfirmAlbum(null); }} confirm="Import album"
+      <ConfirmDialog open={confirmAlbum !== null} onOpenChange={(open) => { if (!open) setConfirmAlbum(null); }} confirm="Import lyrics"
         title={`Import lyrics for ${confirmAlbum?.rows[0]?.tags.album || "this album"}?`}
         body={<>Looks up all {confirmAlbum?.rows.length ?? 0} tracks on LRCLIB and saves synced or plain lyrics using the current mode (<strong>{MODES.find((m) => m.id === mode)?.label}</strong>). Track metadata is sent to lrclib.net. Existing lyrics are replaced, but originals are backed up and can be undone.</>}
         onConfirm={() => { if (confirmAlbum) void importAlbum(confirmAlbum); }} />

@@ -63,7 +63,7 @@ RGB565 art) and `scan.bin` (a fingerprint that lets the player skip its own scan
 - Backed up and undoable like tag edits.
 - **Fetch from LRCLIB** using the track's tags and duration; the result is shown for review before
   you save it. This is opt-in and sends metadata to lrclib.net.
-- **Import album** looks up every track on an album and saves the matches as one undoable
+- **Import lyrics** looks up every track on an album and saves the matches as one undoable
   operation, with a progress line and Cancel while it runs. Tracks with no match or a failed
   lookup are left untouched and reported afterwards.
 - **The player firmware doesn't display lyrics yet** (`.lrc` is "todo" on NeoPod's roadmap).
@@ -159,7 +159,7 @@ and cover in one go.
 3. Choose where to save: **Both**, **Embedded**, or **.lrc file**.
 4. Press **Save lyrics**. Use **Undo** to revert.
 
-For a whole album, choose **Import album** in its header. It fetches from LRCLIB using the
+For a whole album, choose **Import lyrics** in its header. It fetches from LRCLIB using the
 selected save mode and shows a summary (saved / not found / skipped) when it finishes. Use **Undo**
 to revert the whole import. To strip lyrics, select several tracks and choose **Remove lyrics**.
 
