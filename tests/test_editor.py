@@ -39,6 +39,17 @@ def test_voice_fields_and_validation(monkeypatch, tmp_path, library):
     assert "whole number" in invalid.skipped[track]
 
 
+def test_rating_is_written_to_the_file(monkeypatch, tmp_path, library):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    track = relative(library)
+    result = editor.apply(library, {track: {"rating": "4.5"}})
+    assert result.changed == [track]
+    assert editor.read_tags(library, track)["rating"] == "4.5"
+    invalid = editor.apply(library, {track: {"rating": "9"}})
+    assert invalid.changed == []
+    assert "between 0 and 5" in invalid.skipped[track]
+
+
 def test_embedded_cover_roundtrip(monkeypatch, tmp_path, library):
     monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
     track = relative(library)

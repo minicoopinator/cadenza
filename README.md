@@ -4,8 +4,9 @@ Cadenza is a local-first music tagger with a persistent catalog, safe bulk editi
 playlist tools, and a small built-in player. It is a fork of DAPSync with the SD-card/firmware
 machinery removed and a catalog-first architecture in its place.
 
-> **Status: early development (M1).** The Python core has a passing automated suite; the desktop
-> app is usable but the knowledge graph, taste-driven playlist studio and native playback provider
+> **Status: early development (Phase 3).** The catalog, safe tag engine, hygiene tools, MCP server,
+> player (including native mpv), and grouped library browsing all have passing automated tests and
+> browser smoke coverage. The knowledge graph, taste-driven playlist studio, and full artist pages
 > described in the [design brief](docs/FORK_DESIGN_BRIEF.md) are still to come. Work on a copy of a
 > library first and keep backups of anything you care about.
 
@@ -26,8 +27,15 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
   re-read; files that disappeared are marked missing instead of being deleted from history.
 - Search across title, artist, album and filename with paging and sorting. Track rows include
   genre, year, track/disc numbers, duration, bitrate, cover/lyrics flags and taste signals.
+- The Library page has five view modes: a dense **Tracks** table, a **Folders** tree with breadcrumbs,
+  **Artists** and **Albums** grids/lists with cover art, and **Discover** with latest added albums,
+  most played and recently played. Grouped views have A–Z navigation and server-side paging, so
+  large libraries never load every row into the browser.
+- Filters cover liked, has cover, has lyrics, minimum rating and minimum plays, plus free-text
+  search and library-root selection. Sorts include added, plays, recently played, rating and likes.
 - Track feedback (plays, skips, likes/favorites) is stored in the catalog and survives tag
-  refreshes, ready for taste-aware recommendations.
+  refreshes, ready for taste-aware recommendations. Likes can be set, unset, or cleared back to
+  “no opinion” without touching files. Ratings are tag-backed, so they survive a full rescan.
 
 ### Tags and artwork
 
@@ -37,7 +45,10 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
 - Every write works on a hidden temporary copy: tags and the audio stream are re-read and verified
   before the file is swapped in. The original is backed up in the Cadenza data directory, outside
   the music folders, and each batch can be undone from the activity center.
-- Multi-select bulk edits apply one field change to many tracks in one undoable operation.
+- Multi-select bulk edits apply one field change to many tracks in one undoable operation. The Tag
+  editor can be opened from an artist or album card to select that whole group at once.
+- Ratings (0–5) are written to the file with a backup, and can be set from the library table or in
+  a bulk edit. Like/unlike is a catalog-only signal and never rewrites a file.
 - Cover art can be embedded, written as `cover.jpg` beside the audio, or both. A square preview
   shows the artwork before it is saved. Existing covers can be resized in one batch.
 
@@ -46,9 +57,19 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
 - Read and write embedded lyrics (ID3 USLT, Vorbis `LYRICS`, MP4 `©lyr`) and `.lrc` sidecars,
   in plain or synced form. Choose embedded, sidecar or both.
 - Optional, opt-in lookup on [LRCLIB](https://lrclib.net) for one track or for every track missing
-  lyrics. Results are shown for review before anything is saved; lookups send only the metadata
-  needed to find a match.
+  lyrics. Results are shown in a preview dialog before anything is saved; lookups send only the
+  metadata needed to find a match. The Library page's **Fetch lyrics** action opens the same preview
+  for the selected track.
 - Missing lyrics and imported batches are reported per track and are undoable.
+
+### Opt-in release metadata and cover art
+
+- Album cards have **Fetch info & art**: a one-off lookup on MusicBrainz and the Cover Art Archive.
+  Nothing is fetched automatically during scans, and results are cached locally with a visible
+  freshness policy.
+- The preview dialog shows release facts, source links, license notes and cover attribution. The
+  cover is embedded only when you click **Use cover on this album**, through the normal backup/undo
+  pipeline. Cached facts never silently overwrite your tags.
 
 ### Playlists and player
 
@@ -118,10 +139,13 @@ In development the Rust shell starts `python -m cadenza serve` from the repo. In
 it starts the frozen `cadenza-core` sidecar.
 
 1. Open **Library**, type or browse to a folder of music and press **Add folder**, then **Scan**.
-2. Search and double-click a track to play it. Use **Ctrl/Cmd+1–7** to switch pages and
-   **Ctrl/Cmd+B** to collapse the sidebar.
-3. Use **Tags** for bulk edits and artwork, **Lyrics** for lyrics, **Playlists** to build `.m3u8`
-   files, and **Hygiene** to preview clutter. All batch operations appear in **Activity**.
+2. Search and double-click a track to play it. Use the Library's view tabs to switch between
+   tracks, folders, artist/album grids and Discover; **Ctrl/Cmd+1–7** switches pages and
+   **Ctrl/Cmd+B** collapses the sidebar.
+3. Use **Tags** for bulk edits and artwork (including opening an artist or album card to select all
+   of its tracks), **Lyrics** for lyrics, **Playlists** to build `.m3u8` files, and **Hygiene** to
+   preview clutter. All batch operations appear in **Activity**. Album cards can fetch release facts
+   and cover art on request; embed the cover only after reviewing its source and attribution.
 4. The core writes its catalog and backups to `~/.cadenza` (override with `CADENZA_HOME`); the
    exact catalog path is shown in Settings and in `cadenza ping`.
 
@@ -159,8 +183,8 @@ python -m cadenza serve                  # JSON-lines RPC used by the desktop ap
 
 - **`cadenza/` (Python)** — SQLite catalog, incremental scanner and FTS search (`catalog.py`),
   format-aware multi-value tag reader (`tag_io.py`), safe tag/cover edit engine (`editor.py`),
-  lyrics (`lyrics.py`), playlists (`playlists.py`), hygiene (`cleanup.py`), path safety (`paths.py`),
-  and a JSON-lines RPC server (`rpc.py`).
+  lyrics (`lyrics.py`), playlists (`playlists.py`), hygiene (`cleanup.py`), opt-in release metadata
+  with provenance (`metadata.py`), path safety (`paths.py`), and a JSON-lines RPC server (`rpc.py`).
 - **`app/src-tauri/` (Rust)** — Tauri 2 shell. Starts the core as a sidecar, relays requests and
   progress events, and provides native dialogs and window effects.
 - **`app/src/` (React + TypeScript)** — typed RPC client, store and pages. No direct filesystem
@@ -177,14 +201,16 @@ format adapters; the current editor field set is intentionally conservative unti
 ## Roadmap
 
 The full ordering and acceptance criteria live in [docs/FORK_DESIGN_BRIEF.md](docs/FORK_DESIGN_BRIEF.md).
-Next after M1:
+Landed so far: catalog foundation, pristine-tag hygiene, local MCP server with approval flow,
+two-player playback (HTML audio and optional mpv), and grouped library browsing with taste signals
+and opt-in metadata. Next:
 
 1. Canonical field registry and raw-frame/multi-value editing, rename and parse-from-filename.
-2. Artist/album/track pages with attributed metadata from open sources (MusicBrainz, Wikidata,
+2. Full artist/album/track pages with attributed metadata from open sources (MusicBrainz, Wikidata,
    Wikipedia, Wikimedia Commons, Cover Art Archive, LRCLIB).
 3. Taste learning and two-seed playlist curation with chart/hotness signals, graph paths and
    smart playlists.
-4. MCP server/client with read-only defaults, explicit approval for writes and an audit log.
+4. MCP client and external agent/provider configuration.
 5. Three-degrees/full mind-map views and the knowledge-graph explorer.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
@@ -210,7 +236,8 @@ artifact when tagged with `v*`.
 
 ```
 python -m pytest -q
-cd app && npm run typecheck && npm run build
+npm --prefix app run typecheck && npm --prefix app run build
+cargo check --manifest-path app/src-tauri/Cargo.toml   # after scripts/build_core.py
 ```
 
 The Python suite generates small MP3/FLAC fixtures with `ffmpeg`, Mutagen and Pillow. It includes

@@ -135,3 +135,50 @@ def test_relative_paths_are_exposed(monkeypatch, tmp_path, library):
     track = store.query({"page_size": 1})["items"][0]
     assert not Path(track["relative"]).is_absolute()
     assert (library / track["relative"]).is_file()
+
+
+def test_grouped_views_letters_and_folder_tree(monkeypatch, tmp_path, library):
+    store, root = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    artists = store.groups("artists", {"page_size": 50})
+    albums = store.groups("albums", {"page_size": 50})
+    assert artists["total"] == 3
+    assert albums["total"] == 3
+    assert all(item["track_count"] == 4 for item in artists["items"])
+    assert all(item["track_count"] == 4 for item in albums["items"])
+    assert all(item["cover_relative"] for item in albums["items"])
+    assert store.letters("artists")
+    assert store.letters("albums")
+    first_letter = artists["items"][0]["name"][:1].upper()
+    narrowed = store.groups("artists", {"page_size": 50, "initial": first_letter})
+    assert narrowed["items"] and all(item["name"].upper().startswith(first_letter)
+                                     for item in narrowed["items"])
+
+    folders = store.folders({"root_id": root["id"]})
+    assert folders["folders"]
+    child_path = folders["folders"][0]["path"]
+    child = store.folders({"folder": child_path})
+    assert child["current"]["path"] == child_path
+    assert child["folders"]
+    album_path = child["folders"][0]["path"]
+    album = store.folders({"folder": album_path})
+    assert album["current"]["direct_tracks"] == 4
+
+
+def test_library_filters_and_discover_sections(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    path = store.query({"page_size": 1})["items"][0]["path"]
+    store.feedback(path, played=True, liked=True, skipped=True)
+    assert store.query({"liked": True})["total"] == 1
+    assert store.query({"liked": False})["total"] == 11
+    store.feedback(path, clear_liked=True)
+    assert store.query({"liked": True})["total"] == 0
+    store.feedback(path, liked=True)
+    assert store.query({"min_plays": 1})["total"] == 1
+    assert store.query({"sort": "plays"})["items"][0]["play_count"] == 1
+    assert store.query({"sort": "added"})["total"] == 12
+    highlights = store.highlights()
+    assert len(highlights["latest_albums"]) == 3
+    assert len(highlights["most_played"]) == 1
+    assert len(highlights["recently_played"]) == 1

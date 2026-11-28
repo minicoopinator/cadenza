@@ -1,9 +1,11 @@
 # Fork Design Brief v0.1
 
-**Status:** proposed, pre-implementation  
-**Date:** 2026-11-28  
-**Scope:** fork DAPSync / Cadenza into a professional local music tagger, catalog, knowledge graph, playlist engine, and player.  
-**Rule:** this document must be reviewed and frozen before implementation code is written.
+**Status:** frozen; implementation in progress (Phase 3)
+**Date:** 2026-11-28
+**Scope:** fork DAPSync / Cadenza into a professional local music tagger, catalog, knowledge graph, playlist engine, and player.
+**Rule:** this document was reviewed and frozen before implementation began. Name, repository,
+GPL decision, Python sidecar, mpv playback, and read-only MCP defaults are now settled decisions;
+remaining open items are listed in §22.
 
 ---
 
@@ -493,6 +495,12 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
   end of file with crossfade set to zero. Output devices were enumerated from mpv, settings
   persisted across reloads, and each deck kept exactly one mpv IPC socket under concurrent RPCs.
   No console errors were recorded.
+- **Phase 3 library UX** (2026-11-28): browser smoke test against the 11-track development library
+  exercised Tracks, Folders, Artists, Albums and Discover views, A–Z navigation, grid/list toggles,
+  grouped paging, ratings (tag-backed with backup), likes, folder breadcrumbs, a real MusicBrainz +
+  Cover Art Archive lookup with source/license chips, explicit cover embedding, a real LRCLIB synced
+  lyric preview, and explicit lyric saving. No console errors were recorded. Grouped queries are
+  server-side paged, so the UI receives only the current page of groups.
 
 ---
 
@@ -1702,19 +1710,22 @@ Acceptance:
 
 ## 22. Open decisions to freeze before code
 
-1. Product name.
-2. Repository/fork location and branch strategy.
-3. Keep the Python sidecar model or move core fully into Rust. **Recommendation: keep Python.**
-4. Playback backend:
-   - WebAudio only for v1, or
-   - native libmpv/libVLC from the start.
-5. Initial MCP protocol target:
-   - support both classic `initialize` and `2026-07-28`. **Recommendation: yes.**
+1. ~~Product name.~~ **Resolved: Cadenza.**
+2. ~~Repository/fork location and branch strategy.~~ **Resolved: `minicoopinator/cadenza`, fork of
+   `minicoopinator/dapsync`, linear main branch with milestone tags.**
+3. ~~Keep the Python sidecar model or move core fully into Rust.~~ **Resolved: keep Python.**
+4. ~~Playback backend.~~ **Resolved: HTML audio default plus optional native mpv satellite; libVLC
+   deferred.**
+5. ~~Initial MCP protocol target.~~ **Resolved: local stdio, read-only by default, host identity
+   logged but never trusted for authorization.**
 6. Chart/hotness source policy.
-7. Whether to support optional Last.fm/Discogs/AcoustID keys in v1. **Recommendation: no, adapters only.**
-8. Whether to include audio analysis in v1. **Recommendation: optional/off by default.**
-9. App data directory and catalog backup format.
-10. Attribution UX details for Wiki/Cover Art images.
+7. ~~Optional Last.fm/Discogs/AcoustID keys in v1.~~ **Resolved: no, adapters only.**
+8. ~~Audio analysis in v1.~~ **Resolved: optional/off by default.**
+9. App data directory and catalog backup format. **Current implementation:** `~/.cadenza` or
+   `$CADENZA_HOME`, SQLite WAL catalog plus one backup folder per operation with a manifest; a
+   portable backup/restore format is still open.
+10. Attribution UX details for Wiki/Cover Art images. **Current implementation:** source chips with
+    license and attribution on the album metadata preview; full artist-page attribution is still open.
 
 ---
 

@@ -113,6 +113,10 @@ CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist);
 CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album);
 CREATE INDEX IF NOT EXISTS tracks_genre ON tracks(genre);
 CREATE INDEX IF NOT EXISTS tracks_year ON tracks(year);
+CREATE INDEX IF NOT EXISTS files_added ON files(added_ns);
+CREATE INDEX IF NOT EXISTS tracks_plays ON tracks(play_count DESC);
+CREATE INDEX IF NOT EXISTS tracks_played ON tracks(last_played_ns DESC);
+CREATE INDEX IF NOT EXISTS tracks_liked ON tracks(liked);
 CREATE TABLE IF NOT EXISTS tag_values (
     file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
     field TEXT NOT NULL,
@@ -143,6 +147,38 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     name TEXT NOT NULL,
     config_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS metadata_sources (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL DEFAULT '',
+    license TEXT NOT NULL DEFAULT '',
+    attribution TEXT NOT NULL DEFAULT '',
+    terms TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS metadata_facts (
+    entity_type TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    source_id INTEGER NOT NULL REFERENCES metadata_sources(id) ON DELETE CASCADE,
+    fact TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL DEFAULT '',
+    fetched_ns INTEGER NOT NULL,
+    license TEXT NOT NULL DEFAULT '',
+    attribution TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(entity_type, entity_key, source_id, fact)
+);
+CREATE TABLE IF NOT EXISTS metadata_images (
+    id INTEGER PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    source_id INTEGER NOT NULL REFERENCES metadata_sources(id) ON DELETE CASCADE,
+    url TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    license TEXT NOT NULL DEFAULT '',
+    attribution TEXT NOT NULL DEFAULT '',
+    fetched_ns INTEGER NOT NULL,
+    UNIQUE(entity_type, entity_key, source_id, url)
 );
 """
 
@@ -455,7 +491,8 @@ class Catalog:
             db.commit()
         return {"refreshed": refreshed}
 
-    def feedback(self, path, played=False, skipped=False, liked=None, favorite=None):
+    def feedback(self, path, played=False, skipped=False, liked=None, favorite=None,
+                 clear_liked=False):
         """Record a play, skip or taste signal for one catalogued track."""
         absolute = str(Path(path).expanduser().resolve())
         with self.connection() as db:
@@ -469,9 +506,11 @@ class Catalog:
                 values.append(time.time_ns())
             if skipped:
                 sets.append("skip_count=skip_count+1")
-            if liked is not None:
+            if clear_liked:
+                sets.append("liked=NULL")
+            elif liked is not None:
                 sets.append("liked=?")
-                values.append(None if liked is None else int(bool(liked)))
+                values.append(int(bool(liked)))
             if favorite is not None:
                 sets.append("favorite=?")
                 values.append(int(bool(favorite)))
@@ -490,7 +529,8 @@ class Catalog:
         terms = str(text or "").split()
         return " AND ".join('"' + term.replace('"', '""') + '"*' for term in terms)
 
-    def query(self, params=None):
+    def _library_where(self, params):
+        """Shared filters for tracks, grouped views and folder browsing."""
         params = params or {}
         where = ["f.missing=0"]
         values = []
@@ -517,14 +557,82 @@ class Catalog:
         if params.get("year_to") is not None:
             where.append("t.year<=?")
             values.append(int(params["year_to"]))
-        if params.get("favorite") is not None:
-            where.append("t.favorite=?")
-            values.append(int(bool(params["favorite"])))
-        for flag in ("has_cover", "has_lyrics"):
-            if params.get(flag) is not None:
-                where.append(f"t.{flag}=?")
-                values.append(int(bool(params[flag])))
-        clause = " AND ".join(where)
+        for field in ("favorite", "liked", "has_cover", "has_lyrics"):
+            if params.get(field) is not None:
+                column = f"COALESCE(t.{field}, 0)" if field == "liked" else f"t.{field}"
+                where.append(f"{column}=?")
+                values.append(int(bool(params[field])))
+        if params.get("rating_min") is not None:
+            where.append("t.rating>=?")
+            values.append(float(params["rating_min"]))
+        if params.get("min_plays") is not None:
+            where.append("t.play_count>=?")
+            values.append(int(params["min_plays"]))
+        if params.get("added_from") is not None:
+            where.append("f.added_ns>=?")
+            values.append(int(params["added_from"]))
+        if params.get("played_from") is not None:
+            where.append("t.last_played_ns>=?")
+            values.append(int(params["played_from"]))
+        if params.get("folder"):
+            folder = str(params["folder"]).rstrip("/\\")
+            where.append("(f.path=? OR substr(f.path, 1, ?)=?)")
+            values.extend([folder, len(folder) + 1, folder + os.sep])
+        return " AND ".join(where), values
+
+    @staticmethod
+    def _paging(params):
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(1000, max(1, int(params.get("page_size", 100))))
+        return page, page_size, (page - 1) * page_size
+
+    @staticmethod
+    def _relative(path, root_path):
+        if not path:
+            return ""
+        try:
+            return Path(path).relative_to(root_path).as_posix()
+        except (ValueError, TypeError):
+            return Path(path).name
+
+    @classmethod
+    def _item_from_row(cls, row):
+        item = dict(row)
+        item["relative"] = cls._relative(item.get("path") or item.get("sample_path"),
+                                         item.get("root_path"))
+        return item
+
+    def _all_roots(self, db):
+        return [dict(row) for row in db.execute(
+            "SELECT id, path, label FROM roots WHERE enabled=1 ORDER BY id").fetchall()]
+
+    @staticmethod
+    def _with_initial(clause, values, expression, initial):
+        initial = str(initial or "").strip()
+        if not initial:
+            return clause, values
+        if initial == "#":
+            letter = f"UPPER(SUBSTR({expression}, 1, 1))"
+            return clause + f" AND ({letter}<'A' OR {letter}>'Z')", values
+        return clause + f" AND UPPER(SUBSTR({expression}, 1, 1))=?", [*values, initial[:1].upper()]
+
+    @classmethod
+    def _cover_relative(cls, row, roots):
+        keys = row.keys()
+        path = (row["cover_path"] if "cover_path" in keys else None) or \
+               (row["sample_path"] if "sample_path" in keys else None)
+        if not path:
+            return ""
+        for root in roots:
+            if path == root["path"] or path.startswith(root["path"] + os.sep):
+                return cls._relative(path, root["path"])
+        return Path(path).name
+
+    def query(self, params=None):
+        params = params or {}
+        clause, values = self._library_where(params)
+        clause, values = self._with_initial(
+            clause, values, "COALESCE(NULLIF(TRIM(t.title), ''), t.artist)", params.get("initial"))
         sorts = {
             "title": "t.title COLLATE NOCASE, t.artist COLLATE NOCASE",
             "artist": "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.track_no",
@@ -532,12 +640,15 @@ class Catalog:
             "year": "t.year DESC, t.artist COLLATE NOCASE",
             "duration": "t.duration_ms DESC",
             "recent": "f.modified_ns DESC",
+            "added": "f.added_ns DESC",
+            "plays": "t.play_count DESC, t.last_played_ns DESC",
+            "played": "t.last_played_ns DESC",
+            "rating": "t.rating DESC, t.title COLLATE NOCASE",
+            "likes": "t.liked DESC, t.title COLLATE NOCASE",
             "path": "f.path COLLATE NOCASE",
         }
         order = sorts.get(params.get("sort", "path"), sorts["path"])
-        page = max(1, int(params.get("page", 1)))
-        page_size = min(1000, max(1, int(params.get("page_size", 100))))
-        offset = (page - 1) * page_size
+        page, page_size, offset = self._paging(params)
         with self.connection() as db:
             total = db.execute(
                 f"SELECT COUNT(*) FROM tracks t JOIN files f ON f.id=t.file_id WHERE {clause}",
@@ -548,16 +659,204 @@ class Catalog:
                   FROM tracks t JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id
                  WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?
             """, [*values, page_size, offset]).fetchall()
+        return {"items": [self._item_from_row(row) for row in rows], "total": total,
+                "page": page, "page_size": page_size,
+                "has_more": offset + len(rows) < total}
+
+    # ---- grouped library views --------------------------------------------------------------
+
+    def _group_sql(self, kind):
+        if kind == "artists":
+            name = "COALESCE(NULLIF(TRIM(t.artist), ''), NULLIF(TRIM(t.album_artist), ''), 'Unknown artist')"
+            artist = name
+            albums = "COUNT(DISTINCT t.album)"
+            group_by = name
+        elif kind == "albums":
+            name = "COALESCE(NULLIF(TRIM(t.album), ''), 'Unknown album')"
+            artist = "COALESCE(NULLIF(TRIM(t.album_artist), ''), NULLIF(TRIM(t.artist), ''), 'Unknown artist')"
+            albums = "1"
+            group_by = f"{artist}, {name}"
+        else:
+            raise CatalogError(f"unknown library view: {kind}")
+        return name, artist, albums, group_by
+
+    def groups(self, kind, params=None):
+        """Server-side artist/album aggregates for large libraries."""
+        params = params or {}
+        name, artist, albums, group_by = self._group_sql(kind)
+        clause, values = self._library_where(params)
+        clause, values = self._with_initial(clause, values, name, params.get("initial"))
+        sorts = {
+            "name": "n COLLATE NOCASE",
+            "tracks": "track_count DESC, n COLLATE NOCASE",
+            "albums": "album_count DESC, n COLLATE NOCASE",
+            "plays": "play_count DESC, n COLLATE NOCASE",
+            "played": "last_played_ns DESC, n COLLATE NOCASE",
+            "added": "added_ns DESC, n COLLATE NOCASE",
+            "liked": "liked_count DESC, n COLLATE NOCASE",
+        }
+        order = sorts.get(params.get("sort", "name"), sorts["name"])
+        page, page_size, offset = self._paging(params)
+        query = f"""
+            SELECT {name} AS n, {artist} AS artist,
+                   COUNT(*) AS track_count, {albums} AS album_count,
+                   COALESCE(SUM(CASE WHEN t.liked=1 THEN 1 ELSE 0 END), 0) AS liked_count,
+                   COALESCE(SUM(t.play_count), 0) AS play_count,
+                   COALESCE(SUM(t.skip_count), 0) AS skip_count,
+                   MAX(t.last_played_ns) AS last_played_ns,
+                   MIN(f.added_ns) AS added_ns,
+                   MAX(CASE WHEN t.has_cover=1 THEN f.path END) AS cover_path,
+                   MIN(f.path) AS sample_path
+              FROM tracks t JOIN files f ON f.id=t.file_id
+             WHERE {clause}
+             GROUP BY {group_by}
+             ORDER BY {order} LIMIT ? OFFSET ?
+        """
+        with self.connection() as db:
+            roots = self._all_roots(db)
+            total = db.execute(
+                f"SELECT COUNT(*) FROM (SELECT 1 FROM tracks t JOIN files f ON f.id=t.file_id "
+                f"WHERE {clause} GROUP BY {group_by})", values).fetchone()[0]
+            rows = db.execute(query, [*values, page_size, offset]).fetchall()
         items = []
         for row in rows:
             item = dict(row)
-            try:
-                item["relative"] = Path(item["path"]).relative_to(item["root_path"]).as_posix()
-            except ValueError:
-                item["relative"] = Path(item["path"]).name
+            item["name"] = item.pop("n")
+            item["cover_relative"] = self._cover_relative(row, roots)
+            item["relative"] = self._relative(row["sample_path"],
+                                              self._root_path_for(row["sample_path"], roots))
             items.append(item)
         return {"items": items, "total": total, "page": page, "page_size": page_size,
-                "has_more": offset + len(items) < total}
+                "has_more": offset + len(items) < total, "kind": kind}
+
+    @staticmethod
+    def _root_path_for(path, roots):
+        for root in roots:
+            if path and (path == root["path"] or path.startswith(root["path"] + os.sep)):
+                return root["path"]
+        return ""
+
+    def letters(self, kind, params=None):
+        """Initial letters available in a grouped view, for A–Z navigation."""
+        params = params or {}
+        name, _artist, _albums, _group_by = self._group_sql(kind)
+        clause, values = self._library_where(params)
+        with self.connection() as db:
+            rows = db.execute(f"""
+                SELECT UPPER(SUBSTR(n, 1, 1)) AS letter, COUNT(*) AS total
+                  FROM (SELECT {name} AS n FROM tracks t JOIN files f ON f.id=t.file_id
+                         WHERE {clause} GROUP BY {name})
+                 GROUP BY letter ORDER BY letter
+            """, values).fetchall()
+        return [{"letter": row["letter"] or "#", "count": row["total"]} for row in rows]
+
+    def folders(self, params=None):
+        """Immediate folders under a root or directory, with catalog-backed counts."""
+        params = params or {}
+        clause, values = self._library_where({key: value for key, value in params.items()
+                                              if key not in ("folder", "sort")})
+        with self.connection() as db:
+            roots = self._all_roots(db)
+            rows = db.execute(f"""
+                SELECT f.path, f.root_id, r.path AS root_path
+                  FROM tracks t JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id
+                 WHERE {clause}
+            """, values).fetchall()
+        folder = params.get("folder")
+        if folder:
+            root = self._root_for_path(folder)
+            base = Path(folder).resolve()
+            root_path = root["path"]
+        elif params.get("root_id") is not None:
+            root = next((item for item in roots if item["id"] == int(params["root_id"])), None)
+            if not root:
+                raise CatalogError(f"unknown library root {params['root_id']}")
+            base = Path(root["path"])
+            root_path = root["path"]
+        else:
+            base = None
+            root_path = None
+        children = {}
+        direct = 0
+        for row in rows:
+            if base is None:
+                # All roots: group by the first directory inside each root.
+                path = row["path"]
+                candidate = next((Path(item["path"]) for item in roots
+                                  if path == item["path"] or path.startswith(item["path"] + os.sep)), None)
+                if candidate is None:
+                    continue
+                parts = self._relative(path, candidate).split("/")
+                if len(parts) < 2:
+                    continue
+                child = candidate / parts[0]
+                parent = candidate
+            else:
+                try:
+                    relative = Path(row["path"]).relative_to(base).as_posix()
+                except ValueError:
+                    continue
+                if not relative:
+                    continue
+                parts = relative.split("/")
+                if len(parts) == 1:
+                    direct += 1
+                    continue
+                child = base / parts[0]
+                parent = base
+            entry = children.setdefault(str(child), {
+                "path": str(child), "name": child.name, "root_id": row["root_id"],
+                "root_path": row["root_path"], "tracks": 0, "direct_tracks": 0,
+            })
+            entry["tracks"] += 1
+            if len(parts) == 2:
+                entry["direct_tracks"] += 1
+        folders = sorted(children.values(), key=lambda item: item["name"].casefold())
+        current = None
+        if base is not None:
+            current = {"path": str(base), "name": base.name if str(base) != root_path else "Library root",
+                       "root_id": self._root_for_path(base)["id"], "root_path": root_path,
+                       "direct_tracks": direct, "folders": len(folders)}
+        return {"current": current, "folders": folders}
+
+    def highlights(self, params=None, limit=12):
+        """Latest albums, most played and recently played entries for Discover."""
+        params = params or {}
+        clause, values = self._library_where(params)
+        limit = min(24, max(1, int(limit)))
+        with self.connection() as db:
+            roots = self._all_roots(db)
+            album_rows = db.execute(f"""
+                SELECT COALESCE(NULLIF(TRIM(t.album), ''), 'Unknown album') AS name,
+                       COALESCE(NULLIF(TRIM(t.album_artist), ''), NULLIF(TRIM(t.artist), ''), '') AS artist,
+                       COUNT(*) AS track_count, MIN(f.added_ns) AS added_ns,
+                       MAX(CASE WHEN t.has_cover=1 THEN f.path END) AS cover_path,
+                       MIN(f.path) AS sample_path
+                  FROM tracks t JOIN files f ON f.id=t.file_id
+                 WHERE {clause} AND COALESCE(TRIM(t.album), '')<>''
+                 GROUP BY artist, name ORDER BY added_ns DESC LIMIT ?
+            """, [*values, limit]).fetchall()
+            def tracks(extra, order):
+                return db.execute(f"""
+                    SELECT f.id AS file_id, f.path, f.root_id, r.path AS root_path,
+                           f.size, f.mtime_ns, t.*
+                      FROM tracks t JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id
+                     WHERE {clause} AND {extra} ORDER BY {order} LIMIT ?
+                """, [*values, limit]).fetchall()
+            most_rows = tracks("t.play_count>0", "t.play_count DESC, t.last_played_ns DESC")
+            recent_rows = tracks("t.last_played_ns IS NOT NULL", "t.last_played_ns DESC")
+        latest = []
+        for row in album_rows:
+            item = dict(row)
+            item["cover_relative"] = self._cover_relative(row, roots)
+            item["relative"] = self._relative(row["sample_path"],
+                                              self._root_path_for(row["sample_path"], roots))
+            latest.append(item)
+        return {
+            "latest_albums": latest,
+            "most_played": [self._item_from_row(row) for row in most_rows],
+            "recently_played": [self._item_from_row(row) for row in recent_rows],
+        }
 
     def stats(self):
         with self.connection() as db:

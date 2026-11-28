@@ -28,6 +28,22 @@ def test_handshake_and_catalog_methods(monkeypatch, tmp_path, library):
     assert len(page[5]["result"]["items"]) == 5
 
 
+def test_library_grouping_rpcs(monkeypatch, tmp_path, library):
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    albums = call({"id": 3, "method": "library_groups",
+                   "params": {"kind": "albums", "page_size": 50}}, monkeypatch, tmp_path)
+    assert albums[3]["result"]["total"] == 3
+    letters = call({"id": 4, "method": "library_letters",
+                    "params": {"kind": "albums"}}, monkeypatch, tmp_path)
+    assert letters[4]["result"]["items"]
+    folders = call({"id": 5, "method": "library_folders", "params": {}}, monkeypatch, tmp_path)
+    assert folders[5]["result"]["folders"]
+    highlights = call({"id": 6, "method": "library_highlights"}, monkeypatch, tmp_path)
+    assert len(highlights[6]["result"]["latest_albums"]) == 3
+
+
 def test_unknown_method_and_garbage_do_not_kill_server(monkeypatch, tmp_path):
     monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
     stdin = io.StringIO('{"id": 1, "method": "missing"}\nnot json\n{"id": 2, "method": "ping"}\n')

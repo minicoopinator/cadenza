@@ -3,8 +3,9 @@
 import type {
   AudioDevice, BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview,
   CoverResizeOptions, CoverSource, EditResult, HygieneScan, ImageGenerateOptions,
-  ImageModelResult, LibraryData, LrclibResult, LyricsImportReport, LyricsImportTrack,
-  LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
+  ImageModelResult, AlbumMetadata, LibraryData, LibraryFolders, MetadataSource,
+  LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
+  LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
   OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
   ReplayGainInfo, Root, ScanReport, TagRow,
 } from "./types";
@@ -157,8 +158,19 @@ export const core = {
   scan: (params: { root_id?: number } = {}, onProgress?: Progress, onRequest?: RequestId) =>
     call<ScanReport>("catalog_scan", params, onProgress, onRequest),
   query: (params: Record<string, unknown>) => call<CatalogPage>("catalog_query", params),
+  libraryGroups: (kind: "artists" | "albums", params: Record<string, unknown>) =>
+    call<LibraryGroupPage>("library_groups", { kind, ...params }),
+  libraryLetters: (kind: "artists" | "albums", params: Record<string, unknown>) =>
+    call<{ items: LetterCount[] }>("library_letters", { kind, ...params }),
+  libraryFolders: (params: Record<string, unknown>) =>
+    call<LibraryFolders>("library_folders", params),
+  libraryHighlights: (limit = 12) => call<LibraryHighlights>("library_highlights", { limit }),
+  metadataSources: () => call<{ items: MetadataSource[] }>("metadata_sources", {}),
+  metadataAlbum: (artist: string, album: string, options: { barcode?: string; refresh?: boolean; onProgress?: Progress } = {}) =>
+    call<AlbumMetadata>("metadata_album", { artist, album, ...(options.barcode ? { barcode: options.barcode } : {}),
+      refresh: options.refresh ?? false }, options.onProgress),
   stats: () => call<CatalogStats>("catalog_stats"),
-  trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean }) =>
+  trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean; clear_liked?: boolean }) =>
     call<Record<string, unknown>>("track_feedback", { path, ...signals }),
 
   playerStatus: (slot: "main" | "next" = "main") => call<PlayerStatus>("player_status", { slot }),

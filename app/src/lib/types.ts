@@ -99,6 +99,77 @@ export interface CatalogPage {
   has_more: boolean;
 }
 
+/** Aggregated artist/album rows used by the grouped library views. */
+export interface LibraryGroup {
+  name: string;
+  artist: string;
+  track_count: number;
+  album_count: number;
+  liked_count: number;
+  play_count: number;
+  skip_count: number;
+  last_played_ns: number | null;
+  added_ns: number | null;
+  cover_path: string | null;
+  cover_relative: string;
+  sample_path: string;
+  relative: string;
+}
+
+export interface LibraryGroupPage {
+  items: LibraryGroup[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+  kind: "artists" | "albums";
+}
+
+export interface LetterCount {
+  letter: string;
+  count: number;
+}
+
+export interface LibraryFolder {
+  path: string;
+  name: string;
+  root_id: number;
+  root_path: string;
+  tracks: number;
+  direct_tracks: number;
+}
+
+export interface LibraryFolders {
+  current: (LibraryFolder & { folders: number }) | null;
+  folders: LibraryFolder[];
+}
+
+export interface LibraryHighlights {
+  latest_albums: LibraryGroup[];
+  most_played: Track[];
+  recently_played: Track[];
+}
+
+export interface MetadataSource {
+  source: string;
+  url: string;
+  fetched_ns: number;
+  license: string;
+  attribution: string;
+}
+
+export interface MetadataImage extends MetadataSource {
+  data_url: string;
+}
+
+export interface AlbumMetadata {
+  facts: Record<string, string>;
+  sources: MetadataSource[];
+  images: MetadataImage[];
+  fetched_ns: number;
+  cached: boolean;
+}
+
 export interface BrowseDirsResult {
   current: string;
   parent: string | null;
@@ -300,7 +371,7 @@ export interface CoverResizeOptions { max_side?: number; square_crop?: boolean; 
 
 export const TAG_FIELDS = [
   "title", "artist", "albumartist", "album", "genre", "date", "discnumber", "tracknumber",
-  "narrator", "series", "series_part", "volume",
+  "narrator", "series", "series_part", "volume", "rating",
 ] as const;
 export type TagField = (typeof TAG_FIELDS)[number];
 
@@ -308,6 +379,7 @@ export const TAG_LABELS: Record<TagField, string> = {
   title: "Title", artist: "Artist", albumartist: "Album artist", album: "Album",
   genre: "Genre", date: "Year", discnumber: "Disc", tracknumber: "Track",
   narrator: "Narrator", series: "Series", series_part: "Series part", volume: "Volume",
+  rating: "Rating (0–5)",
 };
 
 export const HYGIENE_LABELS: Record<string, string> = {

@@ -16,16 +16,17 @@ from .paths import PathEscape, safe_operation, safe_relative
 
 BASE_FIELDS = ("title", "artist", "albumartist", "album", "genre", "date", "discnumber",
                "tracknumber")
-VOICE_FIELDS = ("narrator", "series", "series_part", "volume")
+VOICE_FIELDS = ("narrator", "series", "series_part", "volume", "rating")
 FIELDS = BASE_FIELDS + VOICE_FIELDS
 FIELD_LABELS = {"title": "Title", "artist": "Artist", "albumartist": "Album artist",
                 "album": "Album", "genre": "Genre", "date": "Year", "discnumber": "Disc",
                 "tracknumber": "Track", "narrator": "Narrator", "series": "Series",
-                "series_part": "Series part", "volume": "Volume"}
+                "series_part": "Series part", "volume": "Volume", "rating": "Rating"}
 VOICE_ALIASES = {"narrator": ("narrator", "composer"),
                  "series": ("series", "movementname", "mvnm"),
                  "series_part": ("series_part", "series-part", "seriespart", "mvin"),
-                 "volume": ("volume",)}
+                 "volume": ("volume",),
+                 "rating": ("rating", "rtng")}
 EMBED_SUFFIXES = {".mp3", ".flac", ".m4a", ".mp4", ".m4b", ".aac"}
 FOLDER_COVER = "cover.jpg"
 MAX_COVER_SIDE = 1000
@@ -238,6 +239,14 @@ def _normalise_edit(key, value):
         if not 0 <= number <= MAX_SMALL_INT:
             raise EditError(f"{FIELD_LABELS[key]} must be between 0 and {MAX_SMALL_INT}")
         return str(number)
+    if key == "rating" and value:
+        try:
+            rating = float(value)
+        except ValueError as error:
+            raise EditError("Rating must be a number from 0 to 5") from error
+        if not 0 <= rating <= 5:
+            raise EditError("Rating must be between 0 and 5")
+        return f"{rating:g}"
     return value
 
 
@@ -245,7 +254,7 @@ def _write_voice_tags(path, edits):
     """Write fields mutagen's easy interface doesn't know, in format-native frames."""
     from mutagen import File
     from mutagen.id3 import ID3, MVIN, MVNM, TPRO, TXXX
-    from mutagen.mp4 import MP4Tags
+    from mutagen.mp4 import MP4FreeForm, MP4Tags
     try:
         audio = File(path)
     except Exception as error:
@@ -270,6 +279,11 @@ def _write_voice_tags(path, edits):
                 if value:
                     tags.add(TXXX(encoding=3, desc="narrator", text=[value]))
                 continue
+            if key == "rating":
+                tags.delall("TXXX:rating")
+                if value:
+                    tags.add(TXXX(encoding=3, desc="rating", text=[value]))
+                continue
             frame_id = frame_ids[key]
             if value == "":
                 if frame_id in tags:
@@ -282,6 +296,14 @@ def _write_voice_tags(path, edits):
         names = {"narrator": "\xa9wrt", "series": "mvnm", "series_part": "mvin",
                  "volume": "volm"}
         for key, value in edits.items():
+            if key == "rating":
+                name = "----:com.apple.itunes:rating"
+                if value == "":
+                    if name in tags:
+                        del tags[name]
+                else:
+                    tags[name] = [MP4FreeForm(value.encode("utf-8"))]
+                continue
             name = names[key]
             if value == "":
                 if name in tags:
@@ -294,15 +316,15 @@ def _write_voice_tags(path, edits):
     from mutagen.asf import ASFUnicodeAttribute, ASFTags
     if isinstance(tags, APEv2):
         names = {"narrator": "Narrator", "series": "Series", "series_part": "Series-Part",
-                 "volume": "Volume"}
+                 "volume": "Volume", "rating": "Rating"}
         wrap = lambda value: value
     elif isinstance(tags, ASFTags):
         names = {"narrator": "Narrator", "series": "Series", "series_part": "WM/SeriesPart",
-                 "volume": "WM/Volume"}
+                 "volume": "WM/Volume", "rating": "Rating"}
         wrap = ASFUnicodeAttribute
     else:
         names = {"narrator": "Narrator", "series": "Series", "series_part": "Series-Part",
-                 "volume": "Volume"}
+                 "volume": "Volume", "rating": "rating"}
         wrap = lambda value: [value]
     for key, value in edits.items():
         name = names[key]

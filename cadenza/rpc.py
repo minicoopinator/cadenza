@@ -163,6 +163,45 @@ def catalog_stats(params, emit):
 
 
 @method()
+def library_groups(params, emit):
+    """Artist/album aggregates for grid and list views."""
+    return catalog.Catalog().groups(params.get("kind", "albums"), params)
+
+
+@method()
+def library_letters(params, emit):
+    return {"items": catalog.Catalog().letters(params.get("kind", "albums"), params)}
+
+
+@method()
+def library_folders(params, emit):
+    return catalog.Catalog().folders(params)
+
+
+@method()
+def library_highlights(params, emit):
+    return catalog.Catalog().highlights(params, limit=int(params.get("limit", 12)))
+
+
+@method()
+def metadata_sources(params, emit):
+    from . import metadata
+    return {"items": metadata.sources()}
+
+
+@method(heavy=True)
+def metadata_album(params, emit):
+    """Opt-in album lookup; writes only the local metadata cache."""
+    from . import metadata
+    try:
+        return metadata.lookup_album(
+            params["artist"], params["album"], barcode=params.get("barcode"),
+            refresh=bool(params.get("refresh")), progress=emit)
+    except metadata.MetadataError as error:
+        raise RpcError(str(error), "metadata") from error
+
+
+@method()
 def library(params, emit):
     """Compact track list plus playlists, for the playlist builder."""
     items = catalog.Catalog().all_tracks(limit=int(params.get("limit", 50000)))
@@ -393,7 +432,7 @@ def track_feedback(params, emit):
         return catalog.Catalog().feedback(
             params["path"], played=params.get("played", False),
             skipped=params.get("skipped", False), liked=params.get("liked"),
-            favorite=params.get("favorite"))
+            favorite=params.get("favorite"), clear_liked=bool(params.get("clear_liked", False)))
     except (catalog.CatalogError, OSError) as error:
         raise RpcError(str(error), "catalog") from error
 

@@ -82,6 +82,7 @@ MP4_ATOMS = {
 
 # iTunes-style freeform atoms carry ReplayGain in MP4 files.
 MP4_FREEFORM = {
+    "----:com.apple.itunes:rating": "rating",
     "----:com.apple.itunes:replaygain_track_gain": "replaygain_track_gain",
     "----:com.apple.itunes:replaygain_album_gain": "replaygain_album_gain",
     "----:com.apple.itunes:replaygain_track_peak": "replaygain_track_peak",
