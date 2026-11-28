@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { Button, Chip, Empty, Glass, Switch, formatBytes } from "../components/ui";
 import { core } from "../lib/core";
 import { useStore } from "../lib/store";
-import type { BuildReport } from "../lib/types";
+import type { BuildPreview, BuildReport } from "../lib/types";
 
 function Counter({ to }: { to: number }) {
   const value = useMotionValue(0);
@@ -81,6 +81,64 @@ function Report({ report, dry }: { report: BuildReport; dry: boolean }) {
   );
 }
 
+function Preview({ data, onRefresh, busy }: { data: BuildPreview; onRefresh: () => void; busy: boolean }) {
+  const changes = data.changes;
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <div className={`grid size-10 place-items-center rounded-xl ${data.ready ? "bg-good/15 text-good" : "bg-bad/15 text-bad"}`}>
+          {data.ready ? <CheckCircle2 className="size-5" /> : <OctagonX className="size-5" />}
+        </div>
+        <div>
+          <div className="text-[15px] font-semibold">{data.ready ? "Ready to build" : "Fix these before building"}</div>
+          <div className="text-[12px] text-muted">About {formatBytes(data.estimated_total)} of output · {formatBytes(data.free_bytes)} free</div>
+        </div>
+        <Button size="sm" variant="subtle" loading={busy} onClick={onRefresh}>Refresh</Button>
+      </div>
+
+      {data.blockers.length > 0 && (
+        <ul className="space-y-1 rounded-xl border border-bad/30 bg-bad/10 p-3.5 text-[12.5px] text-bad">
+          {data.blockers.map((line) => <li key={line}>• {line}</li>)}
+        </ul>
+      )}
+      {data.warnings.length > 0 && (
+        <ul className="space-y-1 rounded-xl border border-warn/30 bg-warn/10 p-3.5 text-[12.5px] text-warn">
+          {data.warnings.map((line) => <li key={line}>• {line}</li>)}
+        </ul>
+      )}
+
+      <div className="grid grid-cols-3 gap-3">
+        <Stat label="New tracks" value={changes.added.length} />
+        <Stat label="Changed" value={changes.changed.length} />
+        <Stat label="Removed" value={changes.removed.length} />
+      </div>
+
+      {(changes.added.length > 0 || changes.changed.length > 0 || changes.removed.length > 0) && (
+        <details className="rounded-xl border border-white/10 bg-white/[.04] px-3.5 py-3 text-[12.5px]">
+          <summary className="cursor-pointer text-muted">Review track changes</summary>
+          <ul className="scroll mt-2 max-h-48 space-y-1 overflow-auto text-[11.5px] text-faint">
+            {changes.added.map((path) => <li key={`a${path}`}>+ {path}</li>)}
+            {changes.changed.map((path) => <li key={`c${path}`}>~ {path}</li>)}
+            {changes.removed.map((path) => <li key={`r${path}`}>− {path}</li>)}
+          </ul>
+        </details>
+      )}
+
+      <div className="rounded-xl border border-white/10 bg-white/[.04] p-3.5 text-[12.5px] text-muted">
+        <div className="mb-1.5 font-medium text-text">Files this build will write</div>
+        {data.wrote.length === 0 ? "Nothing selected" : data.wrote.map((name) => (
+          <div key={name} className="flex justify-between tabular-nums">
+            <span>{name}</span><span>{formatBytes(data.estimated[name] ?? 0)}</span>
+          </div>
+        ))}
+      </div>
+      {!data.previous_build && (
+        <p className="text-[11.5px] text-faint">No previous build was recorded for this card yet — after the first build you’ll see a diff here.</p>
+      )}
+    </motion.div>
+  );
+}
+
 function logTone(line: string) {
   if (/skipped|not found|error/i.test(line)) return "text-warn";
   if (/^\s*\d+ (tracks|covers)|wrote|written/i.test(line)) return "text-good";
@@ -99,42 +157,81 @@ interface BuildOpts {
 }
 
 export function BuildPage() {
-  const { card, info, refreshInfo, invalidate } = useStore();
-  const [opts, setOpts] = useState<BuildOpts>({ library: true, covers: true, fingerprint: true,
-    use_cache: true, rebuild_cache: false, allow_folder: false, firmware_version: "", scope: 0 });
+  const {
+    card, info, refreshInfo, invalidate, settings, startActivity, activityLog,
+    setActivityRequest, finishActivity, cancelActivity,
+  } = useStore();
+  const [opts, setOpts] = useState<BuildOpts>(() => ({
+    library: true, covers: true, fingerprint: true, use_cache: settings.fastBuild,
+    rebuild_cache: false, allow_folder: false, firmware_version: settings.firmwareVersion,
+    scope: settings.scope,
+  }));
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState<null | "build" | "dry" | "check">(null);
   const [log, setLog] = useState<string[]>([]);
   const [report, setReport] = useState<{ data: BuildReport; dry: boolean } | null>(null);
-  const [tab, setTab] = useState<"result" | "log">("log");
+  const [preview, setPreview] = useState<BuildPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [tab, setTab] = useState<"result" | "log" | "review">("log");
   const logRef = useRef<HTMLDivElement>(null);
   const requestId = useRef<number | null>(null);
+  const activityId = useRef<string | null>(null);
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [log]);
 
   const files = info?.files ?? {};
   const fileTone = (n: number | null | undefined) => (n ? "good" : "warn") as "good" | "warn";
 
+  const previewOptions = () => ({
+    path: card, library: opts.library, covers: opts.covers, fingerprint: opts.fingerprint,
+    use_cache: opts.use_cache, allow_folder: opts.allow_folder, scope: opts.scope,
+    ...(opts.firmware_version.trim() ? { firmware_version: opts.firmware_version.trim() } : {}),
+  });
+
+  const refreshPreview = async () => {
+    if (!card) return setPreview(null);
+    setPreviewBusy(true);
+    try { setPreview(await core.buildPreview(previewOptions())); }
+    catch (e) { toast.error((e as Error).message); setPreview(null); }
+    finally { setPreviewBusy(false); }
+  };
+
+  useEffect(() => {
+    if (card) void refreshPreview(); else setPreview(null);
+    // The options below are exactly the ones build_preview consumes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card, opts.library, opts.covers, opts.fingerprint, opts.use_cache, opts.allow_folder,
+    opts.scope, opts.firmware_version]);
+
   const run = async (dry: boolean) => {
     if (!card) return toast.info("Choose the card first");
     setBusy(dry ? "dry" : "build"); setLog([]); setReport(null); setTab("log");
     requestId.current = null;
+    const activity = startActivity(dry ? "Dry run" : "Build library", {
+      detail: dry ? "Checking what would be written" : "Writing the card index", card,
+    });
+    activityId.current = activity;
     try {
       const data = await core.build(
         { path: card, ...opts, dry_run: dry,
           ...(opts.firmware_version.trim() ? { firmware_version: opts.firmware_version.trim() } : {}) },
-        (line) => setLog((l) => [...l, line]),
-        (id) => { requestId.current = id; },
+        (line) => { setLog((l) => [...l, line]); activityLog(activity, line); },
+        (id) => { requestId.current = id; setActivityRequest(activity, id); },
       );
       setReport({ data, dry }); setTab("result");
+      const detail = dry ? "No files were written" : `${data.tracks.toLocaleString()} tracks · ${data.covers} covers`;
+      finishActivity(activity, "done", { detail });
       toast.success(dry ? "Dry run finished" : `Card ready — ${data.tracks.toLocaleString()} tracks`);
-      if (!dry) { invalidate(); await refreshInfo(); }
+      if (!dry) { invalidate(); await refreshInfo(); void refreshPreview(); }
     } catch (e) {
       const message = (e as Error).message;
+      const cancelled = (e as { code?: string }).code === "cancelled";
+      finishActivity(activity, cancelled ? "cancelled" : "error", { detail: message });
       toast.error(message);
-      setLog((l) => [...l, message === "cancelled" ? "Build cancelled" : `Error: ${message}`]);
+      setLog((l) => [...l, cancelled ? "Build cancelled" : `Error: ${message}`]);
     }
     finally {
       requestId.current = null;
+      activityId.current = null;
       setOpts((current) => ({ ...current, rebuild_cache: false }));
       setBusy(null);
     }
@@ -222,13 +319,14 @@ export function BuildPage() {
             <Button variant="primary" size="lg" loading={busy === "build"} disabled={busy !== null || !card} icon={<Hammer className="size-[18px]" />} onClick={() => run(false)}>
               {busy === "build" ? "Building…" : "Build library"}
             </Button>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-3 gap-2.5">
               <Button loading={busy === "dry"} disabled={busy !== null || !card} onClick={() => run(true)}>Dry run</Button>
               <Button loading={busy === "check"} disabled={busy !== null || !card} icon={<ScanSearch className="size-4" />} onClick={check}>Check</Button>
+              <Button loading={previewBusy} disabled={busy !== null || !card} onClick={() => void refreshPreview()}>Review</Button>
             </div>
             {(busy === "build" || busy === "dry") && (
-              <Button icon={<OctagonX className="size-4" />} disabled={requestId.current === null}
-                onClick={() => requestId.current !== null && void core.cancel(requestId.current).catch(() => {})}>
+              <Button icon={<OctagonX className="size-4" />} disabled={!activityId.current}
+                onClick={() => activityId.current && void cancelActivity(activityId.current)}>
                 Cancel
               </Button>
             )}
@@ -237,10 +335,10 @@ export function BuildPage() {
 
         <Glass className="flex min-w-0 flex-1 flex-col p-5">
           <div className="mb-3 flex items-center gap-1 rounded-xl bg-black/25 p-1 self-start">
-            {(["result", "log"] as const).map((t) => (
+            {(["result", "log", "review"] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={clsx("relative cursor-pointer rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium capitalize transition", tab === t ? "text-text" : "text-muted hover:text-text")}>
                 {tab === t && <motion.span layoutId="build-tab" className="absolute inset-0 rounded-lg bg-white/10" />}
-                <span className="relative">{t === "log" ? "Activity" : "Result"}</span>
+                <span className="relative">{t === "log" ? "Activity" : t === "review" ? "Review" : "Result"}</span>
               </button>
             ))}
           </div>
@@ -248,6 +346,9 @@ export function BuildPage() {
             {tab === "result" ? (
               report ? <Report report={report.data} dry={report.dry} /> :
                 <Empty icon={<Hammer className="size-6" />} title="Nothing built yet" hint="Run a build and the summary appears here." />
+            ) : tab === "review" ? (
+              preview ? <Preview data={preview} busy={previewBusy} onRefresh={() => void refreshPreview()} /> :
+                <Empty icon={<ScanSearch className="size-6" />} title="No review yet" hint="Choose a card to see what the next build would change." />
             ) : (
               <div ref={logRef} className="scroll glass-inset h-full overflow-y-auto p-3.5 font-mono text-[12px] leading-relaxed">
                 {log.length === 0 ? <span className="text-faint">{busy ? "Starting…" : "Activity appears here while a build runs."}</span> :

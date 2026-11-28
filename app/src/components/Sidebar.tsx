@@ -1,4 +1,4 @@
-import { ListMusic, Hammer, Tags, Mic2, Eraser, Info, HardDrive, TriangleAlert, Sun, Moon } from "lucide-react";
+import { Activity, ListMusic, Hammer, Tags, Mic2, Eraser, Info, HardDrive, TriangleAlert, Sun, Moon, Settings } from "lucide-react";
 import { motion } from "framer-motion";
 import clsx from "clsx";
 import { useMemo, useState } from "react";
@@ -7,19 +7,21 @@ import { CardManagerDialog } from "./CardManagerDialog";
 import { Glass, formatBytes } from "./ui";
 import { useStore } from "../lib/store";
 
-export type PageId = "build" | "playlists" | "tags" | "lyrics" | "cleanup" | "about";
+export type PageId = "build" | "playlists" | "tags" | "lyrics" | "cleanup" | "settings" | "about";
 const items: { id: PageId; label: string; icon: typeof Hammer; key: string }[] = [
   { id: "build", label: "Build", icon: Hammer, key: "1" },
   { id: "playlists", label: "Playlists", icon: ListMusic, key: "2" },
   { id: "tags", label: "Tags & covers", icon: Tags, key: "3" },
   { id: "lyrics", label: "Lyrics", icon: Mic2, key: "4" },
   { id: "cleanup", label: "Cleanup", icon: Eraser, key: "5" },
-  { id: "about", label: "About", icon: Info, key: "6" },
+  { id: "settings", label: "Settings", icon: Settings, key: "6" },
+  { id: "about", label: "About", icon: Info, key: "7" },
 ];
 
 export function Sidebar({ page, onPage }: { page: PageId; onPage: (p: PageId) => void }) {
-  const { connected, card, info, library, tagRows, theme, setTheme } = useStore();
+  const { connected, card, info, library, tagRows, theme, setTheme, activity, setActivityOpen } = useStore();
   const [cardOpen, setCardOpen] = useState(false);
+  const running = activity.filter((item) => item.status === "running").length;
 
   const trackCount = useMemo(() => {
     if (info?.tracks != null) return info.tracks;
@@ -71,8 +73,19 @@ export function Sidebar({ page, onPage }: { page: PageId; onPage: (p: PageId) =>
           })}
           <button
             type="button"
-            onClick={() => setCardOpen(true)}
+            onClick={() => setActivityOpen(true)}
             className="mt-1 flex cursor-pointer items-center gap-3 rounded-[14px] px-3.5 py-3 text-[13.5px] font-medium text-muted transition-colors hover:bg-white/[.06] hover:text-text"
+          >
+            <Activity className="size-[18px]" strokeWidth={1.9} />
+            <span>Activity</span>
+            {running > 0 && (
+              <span className="ml-auto grid size-5 place-items-center rounded-full bg-accent-hi/30 text-[10.5px] font-semibold text-text">{running}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCardOpen(true)}
+            className="flex cursor-pointer items-center gap-3 rounded-[14px] px-3.5 py-3 text-[13.5px] font-medium text-muted transition-colors hover:bg-white/[.06] hover:text-text"
           >
             <HardDrive className="size-[18px]" strokeWidth={1.9} />
             <span>SD Card</span>

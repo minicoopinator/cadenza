@@ -9,7 +9,9 @@ import { useStore } from "../lib/store";
 import type { CleanupItem, CleanupScan } from "../lib/types";
 
 export function CleanupPage() {
-  const { card, invalidate } = useStore();
+  const {
+    card, invalidate, undoOperation, undoLastForCard, startActivity, finishActivity,
+  } = useStore();
   const [scan, setScan] = useState<CleanupScan | null>(null);
   const [scanning, setScanning] = useState(false);
   const [filter, setFilter] = useState<string | null>(null);
@@ -41,16 +43,22 @@ export function CleanupPage() {
     try {
       const r = await core.cleanupRemove(card, chosen.map((i) => i.path));
       const skipped = Object.keys(r.skipped).length;
+      const detail = `${r.removed.length} item${r.removed.length === 1 ? "" : "s"} · ${formatBytes(r.freed)} freed`;
+      const activity = startActivity("Clean up card", { detail, card });
+      finishActivity(activity, "done", { operation: r.operation, detail });
       toast.success(`Removed ${r.removed.length} item${r.removed.length === 1 ? "" : "s"} · freed ${formatBytes(r.freed)}`, {
         description: skipped ? `${skipped} skipped — ${Object.values(r.skipped)[0]}` : "Moved to a backup on this computer.",
-        action: { label: "Undo", onClick: () => void undo() },
+        action: { label: "Undo", onClick: () => void undo(r.operation) },
       });
       invalidate(); await load();
     } catch (e) { toast.error((e as Error).message); } finally { setRemoving(false); }
   };
-  const undo = async () => {
-    try { const r = await core.undo(); toast.success(`Restored ${r.restored} file${r.restored === 1 ? "" : "s"}`); invalidate(); await load(); }
-    catch (e) { toast.error((e as Error).message); }
+  const undo = async (operation?: string) => {
+    try {
+      const restored = operation ? await undoOperation(operation) : await undoLastForCard();
+      toast.success(`Restored ${restored} file${restored === 1 ? "" : "s"}`);
+      invalidate(); await load();
+    } catch (e) { toast.error((e as Error).message); }
   };
 
   const cols: Column<CleanupItem>[] = [

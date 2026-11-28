@@ -1,14 +1,20 @@
 """Programmatic API over NeoPod's card tools. No printing: everything returns data or
 reports progress through a callback, so a CLI and a GUI can share it."""
 import contextlib
+import dataclasses
 import errno
+import hashlib
 import io
+import json
 import os
+import shutil
+import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import chapters, vendor  # noqa: F401  (vendor puts its tools on sys.path)
+from . import cache, chapters, vendor  # noqa: F401  (vendor puts its tools on sys.path)
 from .cache import BuildCache
 from .paths import PathEscape, safe_relative
 import cover_export
@@ -152,11 +158,102 @@ def check_fingerprint(path, scope=echo_sync.SCOPE_FULL, firmware_version=None):
     return matches, computed, stored
 
 
+def _verify_echo_target(root, echo):
+    """Never follow a symlink out of the card, and never write to a non-folder .echo."""
+    root_real = root.resolve()
+    if echo.is_symlink():
+        raise CompanionError(".echo is a symlink — remove it before building")
+    if echo.exists():
+        if not echo.is_dir():
+            raise CompanionError(".echo exists but is not a folder")
+        if echo.resolve().parent != root_real:
+            raise CompanionError(".echo points outside the card")
+    if (root_real / ECHO).is_symlink():
+        raise CompanionError(".echo is a symlink — remove it before building")
+    for name in (echo_sync.LIBRARY_FILE.name, echo_sync.COVERS_FILE.name,
+                 echo_sync.SCAN_FILE.name, chapters.FILE.name):
+        if (echo / name).is_symlink():
+            raise CompanionError(f"{name} is a symlink — remove it before building")
+
+
+def _fsync_dir(path):
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _stage_card_file(path, data, card_file):
+    """Write a complete, validated file next to its target before touching the target."""
+    size = echo_sync.target_size(echo_sync.existing_size(path), len(data), card_file.standard_size)
+    if size < len(data):
+        raise CompanionError(f"{path.name} needs more space than its current file allows")
+    staged = path.with_name(f".neopod-stage-{uuid.uuid4().hex}-{path.name}")
+    try:
+        with staged.open("wb") as handle:
+            handle.write(data)
+            if size > len(data):
+                handle.truncate(size)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return staged
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def _commit_card_file(staged, target):
+    os.replace(staged, target)
+    _fsync_dir(target.parent)
+
+
+def _track_digest(track):
+    data = dataclasses.asdict(track)
+    return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _build_backup_root(cache_dir=None):
+    base = Path(cache_dir).parent if cache_dir else cache.default_cache_dir().parent
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _fingerprint_record(echo, root, volume, before, options):
+    """Build the scan.bin payload without writing it (the caller stages it transactionally)."""
+    print("Checking the music again...")
+    after = echo_sync.take_fingerprint(
+        root, volume, options.scope == echo_sync.SCOPE_AUDIOBOOK_ONLY)
+    if not (before.complete and after.complete):
+        print("incomplete")
+        print("  The music couldn't be fingerprinted completely (folders more than 31 levels "
+              "deep, paths over 1,023 bytes or an unreadable file), so the player will rescan.")
+        return None
+    if before != after:
+        print("changed")
+        print("  The music changed while this ran. The player will rescan it.")
+        return None
+    print(f"{after.entries:,} files and folders, unchanged")
+    previous = echo_sync.read_prefix(echo / echo_sync.SCAN_FILE.name, echo_sync.SCAN_RECORD.size)
+    version = options.firmware_version or echo_sync.stored_version_text(previous) \
+        or echo_sync.DEFAULT_FIRMWARE_VERSION
+    return echo_sync.scan_record(after, version, options.scope)
+
+
 def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
           allow_unmounted=False, progress=lambda line: None, use_cache=True,
           rebuild_cache=False, cache_dir=None, firmware_version=None,
           scope=echo_sync.SCOPE_FULL):
-    """Build library.db, covers.bin, scan.bin and optional chapters.bin on the card."""
+    """Build library.db, covers.bin, scan.bin and optional chapters.bin on the card.
+
+    Outputs are staged, validated and swapped in as a group. If any swap fails, the
+    previous .echo files are restored, so the player never sees a mixed-generation set.
+    """
     scope = scope_value(scope)
     started = time.monotonic()
     root = echo_sync.card_root(str(path))
@@ -172,18 +269,23 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
         with contextlib.redirect_stdout(real_stdout):
             progress(line)
 
+    out = _log_to(say)
+    cache = None
+    cache_stats = {}
     try:
         if not allow_unmounted:
             echo_sync.check_target(root, volume, echo.is_dir())
         elif not root.is_dir():
             raise CompanionError(f"{root} is not a folder")
+        _verify_echo_target(root, echo)
         options = echo_sync.SyncOptions(library=library, covers=covers,
                                         fingerprint=fingerprint, dry_run=dry_run, verbose=True,
                                         firmware_version=firmware_version, scope=scope)
         if not echo.is_dir() and not dry_run:
             echo.mkdir()
+            _verify_echo_target(root, echo)
         library_path = echo / echo_sync.LIBRARY_FILE.name
-        out = _log_to(say)
+        chapter_path = echo / chapters.FILE.name
         cache = BuildCache(root, cache_dir, enabled=use_cache and not dry_run)
         if rebuild_cache and cache.enabled:
             cache.clear()
@@ -226,42 +328,83 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
                                                      len(found.records))
                 covers_data = cover_export.encode_stamped(found.records, found.stamps, capacity)
                 print(f"{len(found.records)} covers, {len(missing)} without art")
-            if before is not None and not dry_run:
-                echo_sync.forget_fingerprint(echo / echo_sync.SCAN_FILE.name)
+
+            planned = []
             if library_data is not None:
-                echo_sync.write_or_report(library_path, library_data, echo_sync.LIBRARY_FILE,
-                                          options)
-                if not dry_run:
-                    wrote["library.db"] = len(library_data)
+                planned.append((library_path, library_data, echo_sync.LIBRARY_FILE))
             if covers_data is not None:
-                echo_sync.write_or_report(echo / echo_sync.COVERS_FILE.name, covers_data,
-                                          echo_sync.COVERS_FILE, options)
-                if not dry_run:
-                    wrote["covers.bin"] = len(covers_data)
-            chapter_path = echo / chapters.FILE.name
+                planned.append((echo / echo_sync.COVERS_FILE.name, covers_data,
+                                echo_sync.COVERS_FILE))
             if chapters_data is not None:
-                echo_sync.write_or_report(chapter_path, chapters_data, chapters.FILE, options)
-                if not dry_run:
-                    wrote[chapters.FILE.name] = len(chapters_data)
-            elif library and echo_sync.existing_size(chapter_path) is not None:
+                planned.append((chapter_path, chapters_data, chapters.FILE))
+            stale_chapter = (library and chapters_data is None
+                             and echo_sync.existing_size(chapter_path) is not None)
+            if before is not None:
+                if dry_run:
+                    echo_sync.record_fingerprint(echo, root, volume, before, options)
+                else:
+                    record = _fingerprint_record(echo, root, volume, before, options)
+                    if record is not None:
+                        planned.append((echo / echo_sync.SCAN_FILE.name, record,
+                                        echo_sync.SCAN_FILE))
+                        recorded = True
+            if stale_chapter:
                 if dry_run:
                     say(f"would remove stale {chapters.FILE.name}: no embedded chapters found")
                 else:
-                    chapter_path.unlink()
-                    say(f"removed stale {chapters.FILE.name}: no embedded chapters found")
-            if before is not None:
-                fingerprint_ok = echo_sync.record_fingerprint(echo, root, volume, before, options)
-                recorded = fingerprint_ok and not dry_run
-                if recorded:
-                    wrote["scan.bin"] = echo_sync.SCAN_RECORD.size
+                    planned.append((chapter_path, None, chapters.FILE))
+
+            if dry_run:
+                for path, data, card_file in planned:
+                    if data is not None:
+                        echo_sync.write_or_report(path, data, card_file, options)
+            else:
+                staged = []
+                targets = [item[0] for item in planned]
+                transaction = Path(tempfile.mkdtemp(prefix="build-",
+                                                    dir=_build_backup_root(cache_dir)))
+                try:
+                    for path in targets:
+                        if path.exists():
+                            shutil.copy2(path, transaction / path.name)
+                    for path, data, card_file in planned:
+                        if data is not None:
+                            staged.append((_stage_card_file(path, data, card_file), path))
+                    for staged_file, target in staged:
+                        _commit_card_file(staged_file, target)
+                        print(f"  {target.name:<11} staged and installed atomically")
+                        wrote[target.name] = target.stat().st_size
+                    for path, data, _card_file in planned:
+                        if data is None and path.exists():
+                            path.unlink()
+                            say(f"removed stale {chapters.FILE.name}: no embedded chapters found")
+                except Exception:
+                    for path in targets:
+                        backup = transaction / path.name
+                        if backup.exists():
+                            os.replace(backup, path)
+                        elif path.exists():
+                            path.unlink()
+                    raise
+                finally:
+                    shutil.rmtree(transaction, ignore_errors=True)
+                    for staged_file, _target in staged:
+                        staged_file.unlink(missing_ok=True)
+
+            if library and not dry_run and cache.enabled:
+                cache.save_manifest({t.path: _track_digest(t) for t in model.tracks})
         out.flush()
-        cache.finish(scanned_tracks=library, scanned_covers=covers)
-        cache_stats = cache.stats() if cache.enabled else {}
-        cache.close()
+        if cache is not None:
+            cache.finish(scanned_tracks=library, scanned_covers=covers)
+            cache_stats = cache.stats() if cache.enabled else {}
     except echo_sync.SyncError as error:
         raise CompanionError(str(error)) from error
     except OSError as error:
         raise _write_error(error, root) from error
+    finally:
+        out.flush()
+        if cache is not None:
+            cache.close()
     problems = {p.name: p.unresolved for p in (model.playlists if model else []) if p.unresolved}
     return BuildReport(
         tracks=len(model.tracks) if model else 0, albums=len(model.albums) if model else 0,
@@ -271,6 +414,115 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
         albums_without_art=missing, unreadable_tags=failures, playlist_problems=problems,
         fingerprint_recorded=recorded, wrote=wrote, seconds=time.monotonic() - started,
         log=log, model=model, cache_stats=cache_stats)
+
+
+def preflight(path, library=True, covers=True, fingerprint=True, use_cache=True,
+              cache_dir=None, firmware_version=None, scope=echo_sync.SCOPE_FULL,
+              allow_folder=False):
+    """Read-only review of what a build would write, including a diff since the last build."""
+    scope = scope_value(scope)
+    root = echo_sync.card_root(str(path))
+    info = inspect_card(root)
+    echo = root / ECHO
+    blockers, warnings = [], []
+    if not info.supported:
+        blockers.append(f"unsupported file system: {info.file_system}")
+    if info.read_only:
+        blockers.append("the card or folder is read-only")
+    if echo.is_symlink() or (root / ECHO).is_symlink():
+        blockers.append(".echo is a symlink; remove it before building")
+    elif echo.exists() and not echo.is_dir():
+        blockers.append(".echo exists but is not a folder")
+    if not echo.is_dir() and not allow_folder:
+        warnings.append(".echo does not exist yet; it will be created")
+
+    cache = BuildCache(root, cache_dir, enabled=use_cache)
+    try:
+        with cache.active():
+            tracks, _playlists, failures = library_index.scan(root)
+        model = library_index.build_library(tracks, _playlists)
+        if not model.tracks:
+            blockers.append("no readable audio files found on the card")
+        previous = cache.load_manifest()
+        current = {t.path: _track_digest(t) for t in model.tracks}
+        changes = {
+            "added": sorted(set(current) - set(previous)),
+            "removed": sorted(set(previous) - set(current)),
+            "changed": sorted(p for p in set(current) & set(previous)
+                              if current[p] != previous[p]),
+        }
+        if failures:
+            warnings.append(f"{len(failures)} audio file(s) could not be read and will be skipped")
+        if model.playlists:
+            unresolved = sum(len(p.unresolved) for p in model.playlists)
+            if unresolved:
+                warnings.append(f"{unresolved} playlist entry/entries will not resolve")
+
+        estimated = {}
+        if library:
+            try:
+                estimated["library.db"] = len(library_index.encode_library(model))
+            except ValueError as error:
+                blockers.append(f"library too big for the player: {error}")
+        if covers:
+            sources = echo_sync.album_sources(root, model, echo / echo_sync.LIBRARY_FILE.name)
+            found = cover_export.collect_covers(root, sources, cover_export.cover_record,
+                                                echo_sync.art_describer(
+                                                    echo_sync.detect_volume(root)))
+            capacity = echo_sync.covers_capacity(echo / echo_sync.COVERS_FILE.name,
+                                                 len(found.records))
+            estimated["covers.bin"] = len(cover_export.encode_stamped(
+                found.records, found.stamps, capacity))
+            if found.missing:
+                warnings.append(f"{len(found.missing)} album(s) have no cover art")
+        embedded = chapters.collect(root, model) if library else []
+        if embedded:
+            estimated[chapters.FILE.name] = len(chapters.encode(embedded))
+        elif library and echo_sync.existing_size(echo / chapters.FILE.name) is not None:
+            warnings.append("a stale chapters.bin will be removed")
+        if fingerprint:
+            estimated["scan.bin"] = echo_sync.SCAN_RECORD.size
+            matches, _computed, stored = check_fingerprint(
+                root, scope=scope, firmware_version=firmware_version)
+            if stored is None:
+                warnings.append("no fingerprint is stored; the player will rescan")
+            elif not matches:
+                warnings.append("the stored fingerprint does not match; it will be rewritten")
+    finally:
+        cache.close()
+
+    total = sum(estimated.values())
+    if total > info.free_bytes:
+        blockers.append(f"estimated output {total // (1024 * 1024)} MiB exceeds "
+                        f"{info.free_bytes // (1024 * 1024)} MiB free")
+    elif info.free_bytes - total < 64 * 1024 * 1024:
+        warnings.append("less than 64 MiB will remain after the build")
+    return {
+        "ready": not blockers,
+        "blockers": blockers,
+        "warnings": warnings,
+        "changes": changes,
+        "estimated": estimated,
+        "estimated_total": total,
+        "free_bytes": info.free_bytes,
+        "tracks": len(model.tracks),
+        "albums": len(model.albums),
+        "chapters": len(embedded),
+        "wrote": sorted(name for name in estimated
+                        if name != "covers.bin" or covers),
+        "previous_build": bool(previous),
+    }
+
+
+def clear_cache(cache_dir=None):
+    """Remove every cached build database for this machine."""
+    directory = Path(cache_dir) if cache_dir else cache.default_cache_dir()
+    removed = 0
+    if directory.is_dir():
+        for path in directory.glob("*.sqlite"):
+            path.unlink()
+            removed += 1
+    return {"removed": removed, "directory": str(directory)}
 
 
 def load_model(path, use_cache=True, cache_dir=None):
@@ -407,57 +659,6 @@ def list_block_devices():
     return devices
 
 
-def format_card(device, fstype="fat32", label="DAPNEO"):
-    """Unmount, format (FAT32 or exFAT), and remount a removable SD card partition on Linux."""
-    import re
-    import subprocess
-
-    if os.name != "posix":
-        raise CompanionError("SD card formatting is currently supported on Linux only")
-    allowed = {d["path"]: d for d in list_block_devices()}
-    if device not in allowed:
-        raise CompanionError(f"{device} is not a recognised removable drive")
-    fstype = (fstype or "fat32").lower()
-    if fstype not in ("fat32", "exfat"):
-        raise CompanionError("filesystem must be fat32 or exfat")
-
-    clean_label = re.sub(r"[^A-Za-z0-9_-]", "", (label or "DAPNEO").strip()) or "DAPNEO"
-    clean_label = clean_label[:11].upper() if fstype == "fat32" else clean_label[:15]
-
-    info = allowed[device]
-    if info["mountpoint"]:
-        res = subprocess.run(["udisksctl", "unmount", "-b", device], capture_output=True, text=True)
-        if res.returncode != 0:
-            raise CompanionError(f"can't unmount {device}: {(res.stderr or res.stdout).strip()}")
-
-    cmd = (
-        ["pkexec", "mkfs.vfat", "-F", "32", "-n", clean_label, device]
-        if fstype == "fat32"
-        else ["pkexec", "mkfs.exfat", "-L", clean_label, device]
-    )
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        raise CompanionError(f"format failed: {(res.stderr or res.stdout).strip() or 'cancelled'}")
-
-    mount_res = subprocess.run(["udisksctl", "mount", "-b", device], capture_output=True, text=True)
-    mountpoint = ""
-    if mount_res.returncode == 0:
-        # udisksctl prints: "Mounted /dev/sdb1 at /run/media/user/DAPNEO"
-        out_text = mount_res.stdout.strip()
-        if " at " in out_text:
-            mountpoint = out_text.split(" at ", 1)[1].rstrip(".")
-    return {"device": device, "fstype": fstype, "label": clean_label, "mountpoint": mountpoint}
-
-
-def _udisks_mount(device):
-    import subprocess
-    res = subprocess.run(["udisksctl", "mount", "-b", device], capture_output=True, text=True)
-    if res.returncode != 0:
-        return ""
-    out_text = res.stdout.strip()
-    return out_text.split(" at ", 1)[1].rstrip(".") if " at " in out_text else ""
-
-
 def unmount_card(device):
     """Safely unmount a removable SD card partition (Linux)."""
     import subprocess
@@ -478,27 +679,3 @@ def unmount_card(device):
             )
         raise CompanionError(f"can't unmount {device}: {err}")
     return {"device": device, "unmounted": True}
-
-
-def repair_card(device):
-    """Unmount, run fsck on FAT32/exFAT, and remount a removable SD card (Linux)."""
-    import subprocess
-    if os.name != "posix":
-        raise CompanionError("filesystem repair is currently supported on Linux only")
-    allowed = {d["path"]: d for d in list_block_devices()}
-    if device not in allowed:
-        raise CompanionError(f"{device} is not a recognised removable drive")
-    info = allowed[device]
-    fstype = (info.get("fstype") or "").lower()
-    if fstype not in ("vfat", "fat32", "exfat"):
-        raise CompanionError(f"unsupported filesystem for repair: {fstype or 'unknown'}")
-    if info["mountpoint"]:
-        unmount_card(device)
-    cmd = ["pkexec", "fsck.exfat", "-p", device] if fstype == "exfat" else ["pkexec", "fsck.vfat", "-a", device]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    # fsck.vfat returns 0 (no errors) or 1 (errors corrected); >1 is unrecoverable/cancelled
-    if res.returncode not in (0, 1):
-        raise CompanionError(f"repair failed: {(res.stderr or res.stdout).strip() or 'cancelled'}")
-    mountpoint = _udisks_mount(device)
-    return {"device": device, "fstype": fstype, "repaired": True, "mountpoint": mountpoint,
-            "output": (res.stdout or res.stderr).strip()}

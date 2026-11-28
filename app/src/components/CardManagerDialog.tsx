@@ -1,13 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
-import { Disc3, FolderOpen, HardDrive, RefreshCw, TriangleAlert, Unplug, Wrench, X } from "lucide-react";
+import { FolderOpen, HardDrive, RefreshCw, TriangleAlert, Unplug, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { core } from "../lib/core";
 import { useStore } from "../lib/store";
 import type { BlockDevice } from "../lib/types";
 import { FolderPickerDialog } from "./FolderPickerDialog";
-import { FormatCardDialog } from "./FormatCardDialog";
 import { Button, formatBytes } from "./ui";
 
 async function pickNativeFolder(): Promise<string | null> {
@@ -19,6 +18,10 @@ async function pickNativeFolder(): Promise<string | null> {
   return null;
 }
 
+const samePath = (a: string | null | undefined, b: string) =>
+  !!a && a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() ===
+    b.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -27,9 +30,8 @@ interface Props {
 export function CardManagerDialog({ open, onOpenChange }: Props) {
   const { card, cards, info, infoError, setCard, refreshCards, refreshInfo } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [formatOpen, setFormatOpen] = useState(false);
   const [devices, setDevices] = useState<BlockDevice[]>([]);
-  const [busyOp, setBusyOp] = useState<"unmount" | "repair" | null>(null);
+  const [busyOp, setBusyOp] = useState<"unmount" | null>(null);
 
   const loadDevices = () => {
     void core.listBlockDevices().then(setDevices).catch(() => setDevices([]));
@@ -43,7 +45,8 @@ export function CardManagerDialog({ open, onOpenChange }: Props) {
     }
   }, [open, refreshCards, refreshInfo]);
 
-  const matchedDevice = devices.find((d) => d.mountpoint && d.mountpoint === card) ?? (devices.length === 1 ? devices[0] : undefined);
+  // Never guess a device: only unmount the block device mounted at the selected card.
+  const matchedDevice = devices.find((d) => samePath(d.mountpoint, card));
 
   const handleUnmount = async () => {
     if (!matchedDevice) return;
@@ -51,27 +54,8 @@ export function CardManagerDialog({ open, onOpenChange }: Props) {
     try {
       await core.unmountCard(matchedDevice.path);
       toast.success(`Unmounted ${matchedDevice.path}`);
-      if (matchedDevice.mountpoint === card) void setCard("");
+      void setCard("");
       void refreshCards();
-      loadDevices();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusyOp(null);
-    }
-  };
-
-  const handleRepair = async () => {
-    if (!matchedDevice) return;
-    setBusyOp("repair");
-    try {
-      const r = await core.repairCard(matchedDevice.path);
-      toast.success(`Repaired ${r.device} (${r.fstype.toUpperCase()})`, {
-        description: r.mountpoint ? `Mounted at ${r.mountpoint}` : "Check complete.",
-      });
-      if (r.mountpoint) void setCard(r.mountpoint);
-      void refreshCards();
-      void refreshInfo();
       loadDevices();
     } catch (e) {
       toast.error((e as Error).message);
@@ -105,7 +89,7 @@ export function CardManagerDialog({ open, onOpenChange }: Props) {
                 SD card &amp; storage
               </Dialog.Title>
               <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="subtle" icon={<RefreshCw className="size-3.5" />} onClick={() => { void refreshInfo(); void refreshCards(); }}>
+                <Button size="sm" variant="subtle" icon={<RefreshCw className="size-3.5" />} onClick={() => { void refreshInfo(); void refreshCards(); loadDevices(); }}>
                   Refresh
                 </Button>
                 <Dialog.Close asChild>
@@ -128,9 +112,6 @@ export function CardManagerDialog({ open, onOpenChange }: Props) {
               </button>
               <Button icon={<FolderOpen className="size-4" />} onClick={() => void openPicker()}>
                 Choose
-              </Button>
-              <Button icon={<Disc3 className="size-4" />} onClick={() => setFormatOpen(true)}>
-                Format SD
               </Button>
             </div>
 
@@ -192,30 +173,19 @@ export function CardManagerDialog({ open, onOpenChange }: Props) {
             )}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {matchedDevice && (
-                  <>
-                    <Button
-                      size="sm"
-                      loading={busyOp === "unmount"}
-                      disabled={busyOp !== null || !matchedDevice.mountpoint}
-                      icon={<Unplug className="size-3.5" />}
-                      onClick={() => void handleUnmount()}
-                    >
-                      Unmount
-                    </Button>
-                    <Button
-                      size="sm"
-                      loading={busyOp === "repair"}
-                      disabled={busyOp !== null}
-                      icon={<Wrench className="size-3.5" />}
-                      onClick={() => void handleRepair()}
-                    >
-                      Repair FS
-                    </Button>
-                  </>
-                )}
-              </div>
+              {matchedDevice ? (
+                <Button
+                  size="sm"
+                  loading={busyOp === "unmount"}
+                  disabled={busyOp !== null}
+                  icon={<Unplug className="size-3.5" />}
+                  onClick={() => void handleUnmount()}
+                >
+                  Unmount {matchedDevice.path}
+                </Button>
+              ) : (
+                <span className="text-[12px] text-faint">Select a mounted removable card to unmount it.</span>
+              )}
               <Dialog.Close asChild>
                 <Button variant="primary">Done</Button>
               </Dialog.Close>
@@ -229,14 +199,6 @@ export function CardManagerDialog({ open, onOpenChange }: Props) {
         onOpenChange={setPickerOpen}
         initialPath={card}
         onSelect={(path) => void setCard(path)}
-      />
-      <FormatCardDialog
-        open={formatOpen}
-        onOpenChange={setFormatOpen}
-        onFormatted={(mountpoint) => {
-          void refreshCards();
-          void setCard(mountpoint);
-        }}
       />
     </>
   );

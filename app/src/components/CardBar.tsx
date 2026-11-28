@@ -1,9 +1,8 @@
-import { Disc3, FolderOpen, HardDrive, RefreshCw, TriangleAlert } from "lucide-react";
+import { FolderOpen, HardDrive, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useStore } from "../lib/store";
 import { FolderPickerDialog } from "./FolderPickerDialog";
-import { FormatCardDialog } from "./FormatCardDialog";
 import { Button, Glass, Tip } from "./ui";
 import clsx from "clsx";
 
@@ -19,7 +18,6 @@ async function pickNativeFolder(): Promise<string | null> {
 export function CardBar() {
   const { card, cards, info, infoError, setCard, refreshCards } = useStore();
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [formatOpen, setFormatOpen] = useState(false);
 
   useEffect(() => {
     void refreshCards();
@@ -56,9 +54,6 @@ export function CardBar() {
         <Button icon={<FolderOpen className="size-4" />} onClick={() => void openPicker()}>
           Choose
         </Button>
-        <Button icon={<Disc3 className="size-4" />} onClick={() => setFormatOpen(true)}>
-          Format SD
-        </Button>
         <Tip text="Re-read the card">
           <Button variant="subtle" aria-label="Refresh" onClick={() => { void useStore.getState().refreshInfo(); void refreshCards(); }}>
             <RefreshCw className="size-4" />
@@ -94,14 +89,6 @@ export function CardBar() {
         onOpenChange={setPickerOpen}
         initialPath={card}
         onSelect={(path) => void setCard(path)}
-      />
-      <FormatCardDialog
-        open={formatOpen}
-        onOpenChange={setFormatOpen}
-        onFormatted={(mountpoint) => {
-          void refreshCards();
-          void setCard(mountpoint);
-        }}
       />
     </Glass>
   );

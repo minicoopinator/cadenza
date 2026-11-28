@@ -8,8 +8,10 @@ backup folders remain usable.
 """
 import calendar
 import datetime
+import json
 import time
 import uuid
+from pathlib import Path
 
 OLD_PREFIX_LENGTH = 8
 
@@ -35,3 +37,33 @@ def operation_sort_key(name):
             except ValueError:
                 pass
     return (1, str(name))
+
+
+def operation_details(backup_root):
+    """Summarise backup manifests without trusting their contents."""
+    root = Path(backup_root)
+    if not root.is_dir():
+        return []
+    details = []
+    for path in root.iterdir():
+        manifest_file = path / "manifest.json"
+        if not manifest_file.is_file():
+            continue
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        files = manifest.get("files") or []
+        covers = manifest.get("replaced_covers") or []
+        details.append({
+            "id": path.name,
+            "root": str(manifest.get("root", "")),
+            "files": len(files) if isinstance(files, list) else 0,
+            "covers": len(covers) if isinstance(covers, list) else 0,
+            "created": len(manifest.get("created") or []),
+            "dirs": len(manifest.get("dirs") or []),
+        })
+    details.sort(key=lambda item: operation_sort_key(item["id"]), reverse=True)
+    return details

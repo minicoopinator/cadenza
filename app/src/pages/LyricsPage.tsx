@@ -28,7 +28,10 @@ interface ImportTarget {
 }
 
 export function LyricsPage() {
-  const { card, tagRows, tagsLoading, loadTags, invalidate } = useStore();
+  const {
+    card, tagRows, tagsLoading, loadTags, invalidate, undoOperation, undoLastForCard,
+    startActivity, activityLog, setActivityRequest, finishActivity,
+  } = useStore();
   const [states, setStates] = useState<Record<string, LyricsState>>({});
   const [query, setQuery] = useState("");
   const { view, setView, columns, cycleColumns } = useViewMode("lyrics-view");
@@ -96,22 +99,29 @@ export function LyricsPage() {
   const synced = /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/.test(text);
   const lines = text ? text.split("\n").length : 0;
 
+  const undo = async (operation?: string) => {
+    try {
+      const restored = operation ? await undoOperation(operation) : await undoLastForCard();
+      toast.success(`Restored ${restored} file${restored === 1 ? "" : "s"}`);
+      invalidate(); await loadTags(true); await reloadStates(); if (one) setSelected(new Set([one]));
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
   const run = async (changes: Record<string, string>, what: string) => {
     setSaving(true);
     try {
       const r = await core.lyricsApply(card, changes, mode);
       const skipped = Object.keys(r.skipped).length;
+      const detail = `${r.changed.length} track${r.changed.length === 1 ? "" : "s"} · skipped ${skipped}`;
+      const activity = startActivity(what, { detail, card });
+      finishActivity(activity, "done", { operation: r.operation, detail });
       toast.success(`${what}: ${r.changed.length} track${r.changed.length === 1 ? "" : "s"}`, {
         description: skipped ? `${skipped} skipped — ${Object.values(r.skipped)[0]}` : "Backed up first. Lyrics don't affect Build.",
-        action: { label: "Undo", onClick: () => void undo() },
+        action: { label: "Undo", onClick: () => void undo(r.operation) },
       });
       invalidate(); await loadTags(true); await reloadStates();
       if (one) setOrig(changes[one] ?? "");
     } catch (e) { toast.error((e as Error).message); } finally { setSaving(false); }
-  };
-  const undo = async () => {
-    try { const r = await core.undo(); toast.success(`Restored ${r.restored} file${r.restored === 1 ? "" : "s"}`); invalidate(); await loadTags(true); await reloadStates(); if (one) setSelected(new Set([one])); }
-    catch (e) { toast.error((e as Error).message); }
   };
 
   const fetchOnline = async () => {
@@ -147,30 +157,38 @@ export function LyricsPage() {
     setConfirmImport(null);
     setImporting((current) => new Set(current).add(target.key));
     setImportProgress(`Looking up ${target.rows.length} track${target.rows.length === 1 ? "" : "s"}…`);
+    const activity = startActivity("Import lyrics", { detail: target.label, card });
     try {
       const tracks: LyricsImportTrack[] = target.rows.map((row) => ({
         path: row.path, title: row.tags.title,
         artist: row.tags.artist || row.tags.albumartist, album: row.tags.album,
       }));
       const report = await core.lyricsImportAlbum(card, tracks, mode,
-        (line) => setImportProgress(line), (id) => setImportRequest(id));
+        (line) => { setImportProgress(line); activityLog(activity, line); },
+        (id) => { setImportRequest(id); setActivityRequest(activity, id); });
       const details = [
         report.applied ? `${report.applied} saved` : "",
         report.missing.length ? `${report.missing.length} not found` : "",
         Object.keys(report.skipped).length ? `${Object.keys(report.skipped).length} skipped` : "",
         report.instrumental ? `${report.instrumental} instrumental` : "",
       ].filter(Boolean).join(", ");
+      finishActivity(activity, "done", {
+        detail: details || `${report.applied} saved`,
+        ...(report.operation ? { operation: report.operation } : {}),
+      });
       if (report.applied) {
         toast.success(`Imported lyrics for ${target.label}`, {
           description: `${details || `${report.applied} saved`}. Backed up first.`,
-          action: { label: "Undo", onClick: () => void undo() },
+          ...(report.operation ? { action: { label: "Undo", onClick: () => void undo(report.operation!) } } : {}),
         });
         invalidate(); await loadTags(true); await reloadStates();
       } else {
         toast.info("No lyrics imported", { description: details || "LRCLIB had no usable matches." });
       }
     } catch (e) {
-      if ((e as { code?: string }).code === "cancelled") toast.info("Lyrics import cancelled");
+      const cancelled = (e as { code?: string }).code === "cancelled";
+      finishActivity(activity, cancelled ? "cancelled" : "error", { detail: (e as Error).message });
+      if (cancelled) toast.info("Lyrics import cancelled");
       else toast.error((e as Error).message);
     } finally {
       setImporting((current) => { const next = new Set(current); next.delete(target.key); return next; });

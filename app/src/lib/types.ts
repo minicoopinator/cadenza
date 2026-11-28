@@ -20,6 +20,21 @@ export interface DetectedCard {
   used_by_player: boolean;
 }
 
+export interface BuildPreview {
+  ready: boolean;
+  blockers: string[];
+  warnings: string[];
+  changes: { added: string[]; removed: string[]; changed: string[] };
+  estimated: Record<string, number>;
+  estimated_total: number;
+  free_bytes: number;
+  tracks: number;
+  albums: number;
+  chapters: number;
+  wrote: string[];
+  previous_build: boolean;
+}
+
 export interface BuildReport {
   tracks: number;
   albums: number;
@@ -163,11 +178,13 @@ export interface BlockDevice {
   tran: string;
 }
 
-export interface FormatCardResult {
-  device: string;
-  fstype: string;
-  label: string;
-  mountpoint: string;
+export interface OperationDetail {
+  id: string;
+  root: string;
+  files: number;
+  covers: number;
+  created: number;
+  dirs: number;
 }
 
 export type LyricsState = "none" | "embedded" | "lrc" | "both";

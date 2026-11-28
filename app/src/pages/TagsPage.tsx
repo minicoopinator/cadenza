@@ -59,8 +59,17 @@ function fmtDims(info: CoverImageInfo | null | undefined): string {
   return `${dims} · ${formatBytes(info.bytes)}`;
 }
 
+// Fields that make sense to set on many tracks at once. Title and track numbers are
+// deliberately excluded: setting those across a selection would flatten an album.
+const BULK_FIELDS = ["albumartist", "album", "genre", "date", "narrator", "series", "series_part", "volume"] as const;
+type BulkField = (typeof BULK_FIELDS)[number];
+const isNumericField = (field: BulkField) => field === "series_part" || field === "volume";
+
 export function TagsPage() {
-  const { card, tagRows, tagsLoading, loadTags, invalidate } = useStore();
+  const {
+    card, tagRows, tagsLoading, loadTags, invalidate, undoOperation, undoLastForCard,
+    startActivity, finishActivity,
+  } = useStore();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | ContentKind>("all");
   const { view, setView, columns, cycleColumns } = useViewMode("tags-view");
@@ -74,6 +83,9 @@ export function TagsPage() {
   const [folder, setFolder] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [bulkField, setBulkField] = useState<BulkField>("narrator");
+  const [bulkValue, setBulkValue] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
   const preset = useMemo(() => COVER_PRESETS.find((p) => p.id === presetId) ?? COVER_PRESETS[0], [presetId]);
   const coverOpts = useMemo(() => ({ max_side: preset.max_side, square_crop: preset.square_crop }), [preset]);
   const cover = useCoverPicker(coverOpts);
@@ -129,6 +141,20 @@ export function TagsPage() {
   const edit = (f: TagField, v: string) => { setValues((x) => ({ ...x, [f]: v })); setDirty((d) => new Set(d).add(f)); };
   const hasChange = dirty.size > 0 || !!cover.source;
 
+  // Record every batch in the activity centre, including its exact undo ID.
+  const recordEdit = (title: string, detail: string, operation: string) => {
+    const id = startActivity(title, { detail, card });
+    finishActivity(id, "done", { operation, detail });
+  };
+
+  const undo = async (operation?: string) => {
+    try {
+      const restored = operation ? await undoOperation(operation) : await undoLastForCard();
+      toast.success(`Restored ${restored} file${restored === 1 ? "" : "s"}`);
+      cover.clear(); invalidate(); await loadTags(true);
+    } catch (e) { toast.error((e as Error).message); }
+  };
+
   const apply = async () => {
     setApplying(true);
     try {
@@ -144,17 +170,39 @@ export function TagsPage() {
         { ...coverOpts, resize_current: isResizeCurrent },
       );
       const skipped = Object.keys(r.skipped).length;
+      recordEdit("Tag edit", `${r.changed.length} track${r.changed.length === 1 ? "" : "s"} changed`, r.operation);
       toast.success(`Changed ${r.changed.length} file${r.changed.length === 1 ? "" : "s"}${r.covers_written.length ? ` · ${r.covers_written.length} folder cover` : ""}`, {
         description: skipped ? `${skipped} skipped — ${Object.values(r.skipped)[0]}` : "Backed up first. Run Build so the player sees it.",
-        action: { label: "Undo", onClick: () => void undo() },
+        action: { label: "Undo", onClick: () => void undo(r.operation) },
       });
       cover.clear(); invalidate(); await loadTags(true);
     } catch (e) { toast.error((e as Error).message); } finally { setApplying(false); }
   };
 
-  const undo = async () => {
-    try { const r = await core.undo(); toast.success(`Restored ${r.restored} file${r.restored === 1 ? "" : "s"}`); invalidate(); await loadTags(true); }
-    catch (e) { toast.error((e as Error).message); }
+  // One apply_edits call for the whole selection means one backup and one undo.
+  const bulkApply = async (fields: Record<string, string>, what: string) => {
+    if (!picked.length) return;
+    setBulkBusy(true);
+    try {
+      const changes = Object.fromEntries(picked.map((r) => [r.path, fields]));
+      const r = await core.applyEdits(card, changes, null, false, false);
+      const skipped = Object.keys(r.skipped).length;
+      recordEdit(what, `${r.changed.length} track${r.changed.length === 1 ? "" : "s"}`, r.operation);
+      toast.success(`${what}: ${r.changed.length} track${r.changed.length === 1 ? "" : "s"}`, {
+        description: skipped ? `${skipped} skipped — ${Object.values(r.skipped)[0]}` : "One backup for the whole batch.",
+        action: { label: "Undo", onClick: () => void undo(r.operation) },
+      });
+      invalidate(); await loadTags(true);
+    } catch (e) { toast.error((e as Error).message); } finally { setBulkBusy(false); }
+  };
+
+  const copyShared = () => {
+    const first = picked[0];
+    if (!first) return;
+    const fields: Record<string, string> = {};
+    for (const f of BULK_FIELDS) if (first.tags[f]) fields[f] = first.tags[f];
+    if (!Object.keys(fields).length) return toast.info("The first track has no shared tags to copy");
+    void bulkApply(fields, "Copied tags from first track");
   };
 
   const field = (f: TagField, span = "") => {
@@ -269,6 +317,37 @@ export function TagsPage() {
             {field("series_part")}{field("volume")}
           </div>
           <p className="text-[11.5px] text-muted">Only fields you change are written. Clear a field and apply to remove it. Content type comes from the folder path.</p>
+
+          <details className="rounded-xl border border-white/10 bg-white/[.04] px-3.5 py-3">
+            <summary className="cursor-pointer text-[12.5px] font-medium text-muted">Bulk tools · {picked.length} selected</summary>
+            <div className="mt-3 flex gap-2">
+              <select aria-label="Bulk field" value={bulkField}
+                onChange={(e) => { setBulkField(e.target.value as BulkField); setBulkValue(""); }}
+                className="input w-[130px] cursor-pointer !py-1.5 text-[12px]">
+                {BULK_FIELDS.map((f) => <option key={f} value={f}>{LABEL[f]}</option>)}
+              </select>
+              <input className="input min-w-0 flex-1 !py-1.5 text-[12px]" value={bulkValue}
+                type={isNumericField(bulkField) ? "number" : "text"}
+                min={isNumericField(bulkField) ? 0 : undefined} max={isNumericField(bulkField) ? 65535 : undefined}
+                placeholder={isNumericField(bulkField) ? "0–65535" : `Set ${LABEL[bulkField]} on all selected`}
+                aria-label={`New ${LABEL[bulkField]} for all selected tracks`}
+                onChange={(e) => setBulkValue(e.target.value)} />
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="subtle" loading={bulkBusy} disabled={!picked.length || !bulkValue.trim()}
+                onClick={() => void bulkApply({ [bulkField]: bulkValue.trim() }, `Set ${LABEL[bulkField]}`)}>
+                Set on {picked.length || "—"}
+              </Button>
+              <Button size="sm" variant="subtle" loading={bulkBusy} disabled={!picked.length}
+                onClick={() => void bulkApply({ [bulkField]: "" }, `Cleared ${LABEL[bulkField]}`)}>
+                Clear field
+              </Button>
+              <Button size="sm" variant="subtle" disabled={bulkBusy || picked.length < 2} onClick={copyShared}>
+                Copy shared from first
+              </Button>
+            </div>
+            <p className="mt-2 text-[11px] text-faint">All bulk actions are one backup and one undo. “Copy shared” skips title and track numbers.</p>
+          </details>
 
           <div className="mt-1 flex gap-3">
             <Tile title="Current" src={current?.image ?? null} note={picked.length ? (current?.active ? fmtDims(current.active) : "no art") : undefined}>

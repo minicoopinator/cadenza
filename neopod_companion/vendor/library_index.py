@@ -1,4 +1,5 @@
 import argparse
+import os
 import posixpath
 import re
 import struct
@@ -628,10 +629,17 @@ def encode_library(model):
 
 
 def visible_files(root, suffixes):
-    for path in sorted(root.rglob("*")):
-        hidden = any(part.startswith(".") for part in path.relative_to(root).parts)
-        if path.is_file() and not hidden and path.suffix.lower() in suffixes:
-            yield path
+    """Walk the card without following symlinks or materialising the whole tree."""
+    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
+        for name in sorted(filenames):
+            if name.startswith("."):
+                continue
+            path = Path(directory) / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            if path.suffix.lower() in suffixes:
+                yield path
 
 
 def read_playlist(root, path):

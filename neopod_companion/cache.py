@@ -20,6 +20,7 @@ import library_index
 RACY_NS = 3_000_000_000  # FAT times have 2 s resolution; don't trust a stamp this fresh
 VENDOR = Path(__file__).resolve().parent / "vendor"
 PARSER_FILES = ("library_index.py", "tag_skim.py", "cover_export.py", "echo_sync.py")
+SCHEMA = "cache-v2"  # bump when the cached record shapes change
 
 
 def default_cache_dir():
@@ -27,10 +28,17 @@ def default_cache_dir():
 
 
 def parser_version():
-    """Changes whenever the vendored parsing code does, which invalidates everything."""
-    digest = hashlib.sha1()
+    """Changes when parsers or renderers change, so stale covers are never reused."""
+    digest = hashlib.sha1(SCHEMA.encode("ascii"))
     for name in PARSER_FILES:
         digest.update((VENDOR / name).read_bytes())
+    for module_name in ("PIL", "mutagen"):
+        try:
+            module = __import__(module_name, fromlist=["__version__"])
+            version = getattr(module, "__version__", None) or getattr(module, "version_string", "")
+        except Exception:
+            version = ""
+        digest.update(f"{module_name}:{version}\0".encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -123,17 +131,37 @@ class BuildCache:
             library_index.read_track = original_read
             cover_export.locate_art = original_locate
 
+    def save_manifest(self, digests):
+        """Remember the last successful library so a build preview can show a diff."""
+        if not self.enabled:
+            return
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES ('manifest', ?)",
+                        (json.dumps(digests, sort_keys=True),))
+        self.db.commit()
+
+    def load_manifest(self):
+        if not self.enabled:
+            return {}
+        row = self.db.execute("SELECT v FROM meta WHERE k='manifest'").fetchone()
+        if not row:
+            return {}
+        try:
+            value = json.loads(row[0])
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
     def finish(self, scanned_tracks=True, scanned_covers=True):
         """Drop entries for files/images that no longer exist, then commit."""
         if not self.enabled:
             return
-        if scanned_tracks and self._used_paths:
+        if scanned_tracks:
             self.db.execute("CREATE TEMP TABLE IF NOT EXISTS used (path TEXT PRIMARY KEY)")
             self.db.execute("DELETE FROM used")
             self.db.executemany("INSERT OR IGNORE INTO used VALUES (?)",
                                 ((p,) for p in self._used_paths))
             self.db.execute("DELETE FROM tracks WHERE path NOT IN (SELECT path FROM used)")
-        if scanned_covers and self._used_hashes:
+        if scanned_covers:
             self.db.execute("CREATE TEMP TABLE IF NOT EXISTS used_h (hash TEXT PRIMARY KEY)")
             self.db.execute("DELETE FROM used_h")
             self.db.executemany("INSERT OR IGNORE INTO used_h VALUES (?)",

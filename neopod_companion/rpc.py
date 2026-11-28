@@ -15,12 +15,15 @@ import sys
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from . import __version__, cleanup, core, editor, lyrics, playlists
 from .paths import PathEscape
 
 PROTOCOL = 1
 MAX_IMAGE_BYTES = 20 * 1024 * 1024  # cover art is a few hundred KB; cap hostile inputs
+MAX_LINE_BYTES = 4 * 1024 * 1024   # a playlist batch is large, but not unbounded
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 HEAVY = threading.Lock()  # the core patches module globals during scans, so one at a time
 METHODS = {}
 CANCEL = {}
@@ -64,10 +67,31 @@ def sniff_mime(data):
 
 
 def image_bytes(params):
-    if params.get("image_path"):
-        path = params["image_path"]
+    """Read cover art from a bounded data URL or an explicitly chosen image file.
+
+    The path form is still needed by the native picker, but it never follows symlinks,
+    only accepts image extensions, and is capped before the whole file is read.
+    """
+    if params.get("image_b64"):
+        encoded = str(params["image_b64"])
+        prefix, separator, payload = encoded.partition(",")
+        if not separator or not prefix.startswith("data:image/") or ";base64" not in prefix:
+            raise RpcError("only image data URLs are accepted", "image")
+        if len(payload) > MAX_IMAGE_BYTES * 4 // 3 + 4:
+            raise RpcError(f"image too large (maximum {MAX_IMAGE_BYTES // 1024 // 1024} MB)",
+                           "image")
         try:
-            with open(path, "rb") as handle:
+            return base64.b64decode(payload, validate=True)
+        except (ValueError, binascii.Error) as error:
+            raise RpcError(f"invalid image data: {error}", "image") from error
+    if params.get("image_path"):
+        path = Path(str(params["image_path"])).expanduser()
+        if path.is_symlink():
+            raise RpcError("image path must not be a symlink", "image")
+        if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
+            raise RpcError("choose an image file (JPEG, PNG, WebP, BMP or GIF)", "image")
+        try:
+            with path.open("rb") as handle:
                 data = handle.read(MAX_IMAGE_BYTES + 1)
         except OSError as error:
             raise RpcError(f"can't read image: {error}", "image") from error
@@ -75,16 +99,21 @@ def image_bytes(params):
             raise RpcError(f"image too large (maximum {MAX_IMAGE_BYTES // 1024 // 1024} MB)",
                            "image")
         return data
-    if params.get("image_b64"):
-        encoded = params["image_b64"].split(",")[-1]
-        if len(encoded) > MAX_IMAGE_BYTES * 4 // 3 + 4:
-            raise RpcError(f"image too large (maximum {MAX_IMAGE_BYTES // 1024 // 1024} MB)",
-                           "image")
-        try:
-            return base64.b64decode(encoded, validate=True)
-        except (ValueError, binascii.Error) as error:
-            raise RpcError(f"invalid image data: {error}", "image") from error
     return None
+
+
+@method(heavy=True)
+def build_preview(params, emit):
+    return core.preflight(
+        params["path"], library=params.get("library", True), covers=params.get("covers", True),
+        fingerprint=params.get("fingerprint", True), use_cache=params.get("use_cache", True),
+        firmware_version=params.get("firmware_version"), scope=params.get("scope", 0),
+        allow_folder=params.get("allow_folder", False))
+
+
+@method()
+def cache_clear(params, emit):
+    return core.clear_cache()
 
 
 # ---- methods ------------------------------------------------------------------------------
@@ -93,11 +122,10 @@ def image_bytes(params):
 def cancel(params, emit):
     """Cooperatively cancel an in-flight request (checked at each progress event)."""
     with CANCEL_LOCK:
-        event = CANCEL.get(params.get("id"))
-    if event is not None:
+        events = [event for wanted, event in CANCEL.values() if wanted == params.get("id")]
+    for event in events:
         event.set()
-        return {"cancelled": True}
-    return {"cancelled": False}
+    return {"cancelled": bool(events)}
 
 
 @method()
@@ -143,22 +171,8 @@ def list_block_devices(params, emit):
 
 
 @method(heavy=True)
-def format_card(params, emit):
-    return core.format_card(
-        params["device"],
-        fstype=params.get("fstype", "fat32"),
-        label=params.get("label", "DAPNEO"),
-    )
-
-
-@method(heavy=True)
 def unmount_card(params, emit):
     return core.unmount_card(params["device"])
-
-
-@method(heavy=True)
-def repair_card(params, emit):
-    return core.repair_card(params["device"])
 
 
 @method()
@@ -252,6 +266,11 @@ def undo(params, emit):
 @method()
 def list_operations(params, emit):
     return editor.list_operations()
+
+
+@method()
+def operation_history(params, emit):
+    return editor.operation_details()
 
 
 @method(heavy=True)
@@ -366,18 +385,26 @@ def cover_preview(params, emit):
 
 def handle(line, send):
     request_id = None
+    token = None
     try:
         request = json.loads(line)
         request_id = request.get("id")
+        if isinstance(request_id, (dict, list)) or request_id is None:
+            raise ValueError("id must be a number, string or null")
         function, heavy = METHODS[request["method"]]
-    except (ValueError, KeyError, AttributeError) as error:
+    except (ValueError, KeyError, AttributeError, TypeError) as error:
         what = f"unknown method {error}" if isinstance(error, KeyError) else f"bad request: {error}"
-        send({"id": request_id, "ok": False, "error": {"message": what, "code": "bad"}})
+        send({"id": request_id if isinstance(request_id, (str, int, float, type(None)))
+              else None,
+              "ok": False, "error": {"message": what, "code": "bad"}})
         return
 
+    # Use an internal token so duplicate ids cannot steal another request's cancel event.
+    # id(request) can be recycled after a fast request, so use a fresh object instead.
+    token = object()
     cancel_event = threading.Event()
     with CANCEL_LOCK:
-        CANCEL[request_id] = cancel_event
+        CANCEL[token] = (request_id, cancel_event)
 
     def emit(text):
         if cancel_event.is_set():
@@ -405,8 +432,9 @@ def handle(line, send):
         send({"id": request_id, "ok": False,
               "error": {"message": f"{type(error).__name__}: {error}", "code": "internal"}})
     finally:
-        with CANCEL_LOCK:
-            CANCEL.pop(request_id, None)
+        if token is not None:
+            with CANCEL_LOCK:
+                CANCEL.pop(token, None)
 
 
 def serve(stdin=None, stdout=None):
@@ -425,6 +453,11 @@ def serve(stdin=None, stdout=None):
     send({"event": "ready", "version": __version__, "protocol": PROTOCOL})
     with ThreadPoolExecutor(max_workers=6) as pool:
         for line in stdin:
-            if line.strip():
-                pool.submit(handle, line, send)
+            if not line.strip():
+                continue
+            if len(line) > MAX_LINE_BYTES:
+                send({"id": None, "ok": False,
+                      "error": {"message": "request too large", "code": "bad"}})
+                continue
+            pool.submit(handle, line, send)
     return 0

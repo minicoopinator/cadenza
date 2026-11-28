@@ -469,6 +469,12 @@ def list_operations(backup_root=None):
                   key=operations.operation_sort_key)
 
 
+def operation_details(backup_root=None):
+    """Undoable operations with a short description, for the UI history panel."""
+    backup_root = Path(backup_root) if backup_root else default_backup_root()
+    return operations.operation_details(backup_root)
+
+
 def undo(operation=None, backup_root=None):
     """Restore the files an operation changed. Defaults to the most recent one."""
     backup_root = Path(backup_root) if backup_root else default_backup_root()

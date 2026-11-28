@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
+import { ActivityCenter } from "./components/ActivityCenter";
 import { Sidebar, type PageId } from "./components/Sidebar";
 import { SplashDialog } from "./components/SplashDialog";
 import { TooltipProvider } from "./components/ui";
@@ -11,11 +12,12 @@ import { PlaylistsPage } from "./pages/PlaylistsPage";
 import { TagsPage } from "./pages/TagsPage";
 import { LyricsPage } from "./pages/LyricsPage";
 import { CleanupPage } from "./pages/CleanupPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { AboutPage } from "./pages/AboutPage";
 
 export default function App() {
   const [page, setPage] = useState<PageId>("build");
-  const { setConnected, vibrant, setVibrant, refreshInfo, theme } = useStore();
+  const { setConnected, vibrant, setVibrant, refreshInfo, refreshHistory, theme } = useStore();
 
   useEffect(() => {
     const off = core.onStatus(setConnected);
@@ -25,15 +27,16 @@ export default function App() {
           setVibrant(effect === "mica" || effect === "acrylic")).catch(() => {}));
     }
     void refreshInfo();
+    void refreshHistory();
     return off;
-  }, [setConnected, setVibrant, refreshInfo]);
+  }, [setConnected, setVibrant, refreshInfo, refreshHistory]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      const map: Record<string, PageId> = { "1": "build", "2": "playlists", "3": "tags", "4": "lyrics", "5": "cleanup", "6": "about" };
+      const map: Record<string, PageId> = { "1": "build", "2": "playlists", "3": "tags", "4": "lyrics", "5": "cleanup", "6": "settings", "7": "about" };
       if (map[e.key]) { e.preventDefault(); setPage(map[e.key]); }
     };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
@@ -53,6 +56,7 @@ export default function App() {
                 {page === "tags" && <TagsPage />}
                 {page === "lyrics" && <LyricsPage />}
                 {page === "cleanup" && <CleanupPage />}
+                {page === "settings" && <SettingsPage />}
                 {page === "about" && <AboutPage />}
               </motion.div>
             </AnimatePresence>
@@ -60,6 +64,7 @@ export default function App() {
         </main>
       </div>
       <Toaster theme={theme} position="top-right" offset={{ top: 16, right: 16 }} toastOptions={{ style: { background: theme === "light" ? "rgba(255,255,255,.94)" : "rgba(22,24,29,.92)", border: theme === "light" ? "1px solid rgba(20,28,45,.12)" : "1px solid rgba(255,255,255,.1)", backdropFilter: "blur(20px)" } }} />
+      <ActivityCenter />
       <SplashDialog />
     </TooltipProvider>
   );

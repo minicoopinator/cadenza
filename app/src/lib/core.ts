@@ -1,7 +1,7 @@
 // One typed door to the Python core. Inside Tauri it goes through the Rust bridge
 // (invoke + events); in a plain browser (dev/testing) through scripts/dev-bridge.mjs.
 import type {
-  BlockDevice, BrowseDirsResult, BuildReport, CardInfo, CleanupScan, CoverCurrentInfo, CoverPreview, DetectedCard, EditResult, FormatCardResult, LibraryData, LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, TagRow,
+  BlockDevice, BrowseDirsResult, BuildReport, BuildPreview, CardInfo, CleanupScan, CoverCurrentInfo, CoverPreview, DetectedCard, EditResult, LibraryData, LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, OperationDetail, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -160,17 +160,16 @@ export const core = {
   inspectCard: (path: string) => call<CardInfo>("inspect_card", { path }),
   browseDirs: (path?: string) => call<BrowseDirsResult>("browse_dirs", path ? { path } : {}),
   listBlockDevices: () => call<BlockDevice[]>("list_block_devices"),
-  formatCard: (device: string, fstype: "fat32" | "exfat", label: string) =>
-    call<FormatCardResult>("format_card", { device, fstype, label }),
   unmountCard: (device: string) => call<{ device: string; unmounted: boolean }>("unmount_card", { device }),
-  repairCard: (device: string) =>
-    call<{ device: string; fstype: string; repaired: boolean; mountpoint: string; output: string }>("repair_card", { device }),
   checkFingerprint: (path: string, scope: 0 | 1 = 0, firmwareVersion?: string) =>
     call<{ matches: boolean; has_stored: boolean }>("check_fingerprint", {
       path, scope, ...(firmwareVersion ? { firmware_version: firmwareVersion } : {}),
     }),
   build: (options: BuildOptions, onProgress: Progress, onRequest?: RequestId) =>
     call<BuildReport>("build", options, onProgress, onRequest),
+  buildPreview: (options: Omit<BuildOptions, "dry_run" | "rebuild_cache">) =>
+    call<BuildPreview>("build_preview", options),
+  cacheClear: () => call<{ removed: number; directory: string }>("cache_clear"),
   cancel: (id: number) => call<{ cancelled: boolean }>("cancel", { id }),
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>
@@ -180,7 +179,8 @@ export const core = {
     path: string, changes: Record<string, Record<string, string>>,
     cover: CoverSource | null, embed: boolean, folder: boolean, options: CoverResizeOptions = {},
   ) => call<EditResult>("apply_edits", { path, changes, embed, folder, ...(cover ?? {}), ...options }),
-  undo: () => call<{ restored: number }>("undo"),
+  undo: (operation?: string) => call<{ restored: number }>("undo", operation ? { operation } : {}),
+  operationHistory: () => call<OperationDetail[]>("operation_history"),
   lyricsScan: (path: string) => call<Record<string, LyricsState>>("lyrics_scan", { path }),
   lyricsRead: (path: string, track: string) => call<LyricsInfo>("lyrics_read", { path, track }),
   lyricsFetch: (path: string, track: string) => call<LrclibResult>("lyrics_fetch", { path, track }),
