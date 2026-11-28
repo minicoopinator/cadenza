@@ -4,9 +4,10 @@ Cadenza is a local-first music tagger with a persistent catalog, safe bulk editi
 playlist tools, and a small built-in player. It is a fork of DAPSync with the SD-card/firmware
 machinery removed and a catalog-first architecture in its place.
 
-> **Status: early development (Phase 3).** The catalog, safe tag engine, hygiene tools, MCP server,
-> player (including native mpv), and grouped library browsing all have passing automated tests and
-> browser smoke coverage. The knowledge graph, taste-driven playlist studio, and full artist pages
+> **Status: early development (Phase 3).** The catalog, registry-driven full field editor, safe tag
+> engine, hygiene tools, MCP server, player (including native mpv), grouped library browsing,
+> artist/album inspector panels, and Batch Desk all have passing automated tests and browser smoke
+> coverage. The knowledge graph, taste-driven playlist studio and full standalone profile pages
 > described in the [design brief](docs/FORK_DESIGN_BRIEF.md) are still to come. Work on a copy of a
 > library first and keep backups of anything you care about.
 
@@ -39,14 +40,27 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
 
 ### Tags and artwork
 
-- Edit title, artist, album artist, album, genre, date, disc/track numbers, plus narrator, series,
-  series part and volume for spoken-word libraries. Values can be multi-valued and are read from
-  ID3, Vorbis comments, MP4 atoms, APE and ASF where Mutagen supports them.
+- A shared field registry drives the scanner, writer, CLI, MCP and Inspector: ~70 canonical fields
+  across Identity, People, Album & release, Numbers & dates, Identifiers, Credits, Content, Spoken
+  word, Technical and ReplayGain groups. Multi-value fields, numeric validation and per-format
+  native keys (ID3 frames, Xiph/Vorbis comments, MP4 atoms including `trkn`/`disk` pairs and
+  freeform atoms, APE and ASF) are defined in one place, so a field that can be read can also be
+  written. Read-only fields such as `year` (derived from date), `playcount` (catalog-only) and
+  `lyrics` (dedicated Lyrics panel) are visibly marked as such.
+- **Music and audiobook libraries are separate.** Each root has a kind, switchable with
+  `cadenza root kind <id> music|audiobook` or the library-kind toggle. Music libraries show narrator,
+  author, series, volume, chapter and podcast fields only where relevant — never in music mode;
+  audiobook libraries hide music-only analytics such as ISRC, barcode, MusicBrainz recording IDs,
+  AcoustID, ReplayGain, BPM and DJ fields. Queries, stats, folders, groups, letters and highlights
+  are all scoped to the selected library kind.
 - Every write works on a hidden temporary copy: tags and the audio stream are re-read and verified
   before the file is swapped in. The original is backed up in the Cadenza data directory, outside
   the music folders, and each batch can be undone from the activity center.
-- Multi-select bulk edits apply one field change to many tracks in one undoable operation. The Tag
-  editor can be opened from an artist or album card to select that whole group at once.
+- The Inspector's **Tags** panel shows registry-grouped fields for the current work set with mixed
+  value markers, reset and multi-value support. The **Album** panel reads shared album values
+  (album, album artist, date, genre, label, and more), applies them to the whole album in one
+  undoable pass, and steps through fine-grained per-track values; the **Artist** panel shows cached
+  facts with explicit fetch/enhance actions.
 - Ratings (0–5) are written to the file with a backup, and can be set from the library table or in
   a bulk edit. Like/unlike is a catalog-only signal and never rewrites a file.
 - Cover art can be embedded, written as `cover.jpg` beside the audio, or both. A square preview
@@ -60,13 +74,19 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
   lyrics. Results are shown in a preview dialog before anything is saved; lookups send only the
   metadata needed to find a match. The Library page's **Fetch lyrics** action opens the same preview
   for the selected track.
-- Missing lyrics and imported batches are reported per track and are undoable.
+- Import lyrics at **album level (all tracks)** or for an **individual track**; the Inspector's
+  Lyrics panel labels which scope it is applying to. Missing lyrics and imported batches are
+  reported per track and are undoable.
 
-### Opt-in release metadata and cover art
+### Opt-in artist, release metadata and cover art
 
 - Album cards have **Fetch info & art**: a one-off lookup on MusicBrainz and the Cover Art Archive.
   Nothing is fetched automatically during scans, and results are cached locally with a visible
   freshness policy.
+- The Inspector's **Artist** panel can fetch an artist identity (MusicBrainz), a short biography
+  (Wikipedia), a Wikidata ID and a release-group discography, all cached with source links, license
+  notes and fetch time. Select an artist to see facts and releases; enhancement never rewrites tags
+  without a separate explicit edit.
 - The preview dialog shows release facts, source links, license notes and cover attribution. The
   cover is embedded only when you click **Use cover on this album**, through the normal backup/undo
   pipeline. Cached facts never silently overwrite your tags.
@@ -100,6 +120,14 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
   selected items are backed up and can be restored.
 - Long operations (scans, imports, bulk edits, cleanup) report progress and can be cancelled from
   the Activity center, which also lists undoable operations.
+
+### Batch Desk
+
+The **Batch Desk** page follows Scope → Job → Preview → Run → Review. Scope comes from catalog
+filters or the Library work set and is grouped by library root and kind. Jobs use the same writable
+registry fields, support multi-values and clearing, and are validated before any file is touched.
+The preview shows current → planned values per file; a run writes through the backup/undo pipeline,
+and every operation is available for undo in Review and Activity.
 
 ### MCP
 
@@ -138,15 +166,26 @@ npm run tauri dev --prefix app        # or: cd app && npm run tauri dev
 In development the Rust shell starts `python -m cadenza serve` from the repo. In a packaged build
 it starts the frozen `cadenza-core` sidecar.
 
-1. Open **Library**, type or browse to a folder of music and press **Add folder**, then **Scan**.
-2. Search and double-click a track to play it. Use the Library's view tabs to switch between
-   tracks, folders, artist/album grids and Discover; **Ctrl/Cmd+1–7** switches pages and
-   **Ctrl/Cmd+B** collapses the sidebar.
-3. Use **Tags** for bulk edits and artwork (including opening an artist or album card to select all
-   of its tracks), **Lyrics** for lyrics, **Playlists** to build `.m3u8` files, and **Hygiene** to
-   preview clutter. All batch operations appear in **Activity**. Album cards can fetch release facts
-   and cover art on request; embed the cover only after reviewing its source and attribution.
-4. The core writes its catalog and backups to `~/.cadenza` (override with `CADENZA_HOME`); the
+1. Open **Library** and add a music folder in the workspace toolbar, then press **Scan**. Roots,
+   view tabs and quick filters live in that one toolbar at every window size; the A–Z bar and
+   grid/list controls stay with the results. The only left column is the app navigation sidebar.
+2. Search and double-click a track to play it. Switch between Tracks, Folders, Artists, Albums and
+   Discover without losing your selected tracks: the **work set** persists across the workspace.
+   Group cards load their tracks into the work set on a single click; double-click plays them.
+   Toggle **Music / Audiobooks** in the workspace header to switch library kind; fields and all views follow it.
+3. Use the **Inspector** on the right for Details, Album, Artist, Tags, Art, Lyrics and Taste; drag
+   its left divider to resize it (double-click resets) or detach it into a larger dialog. The
+   collapsed sidebar is 54px wide. Tags show a `mixed` marker for fields that
+   differ across the work set, and only fields you change are written. Album shows shared values and
+   a per-track stepper; Artist fetches and caches external facts on request. Artwork and lyrics are
+   previewed with attribution or LRCLIB source before an explicit write. **Batch Desk** previews
+   bulk jobs before writing, **Playlists** builds `.m3u8` files and **Hygiene** previews clutter and
+   tag-frame cleanup; all batch operations appear in **Activity**.
+4. Keyboard flow: **Ctrl/Cmd+1–6** switches pages (Library, Batch Desk, Playlists, Hygiene,
+   Settings, About), **Ctrl/Cmd+B** collapses the sidebar, and `I` / `E` / `C` / `L` / `T` open the
+   Inspector's Details / Tags / Art / Lyrics / Taste tabs. The table supports arrow keys, Shift/Ctrl
+   selection and Enter to play.
+5. The core writes its catalog and backups to `~/.cadenza` (override with `CADENZA_HOME`); the
    exact catalog path is shown in Settings and in `cadenza ping`.
 
 For UI work without Rust, run `npm run bridge` and `npm run dev` in two terminals in `app/`, then
@@ -159,8 +198,9 @@ open <http://localhost:1420>.
 The same core is available without the desktop app:
 
 ```
-python -m cadenza root add /path/to/music
+python -m cadenza root add /path/to/music                 # --kind music|audiobook
 python -m cadenza root list
+python -m cadenza root kind 1 audiobook
 python -m cadenza scan --verbose
 python -m cadenza stats
 python -m cadenza query "Abbey Road" --limit 20 --sort album
@@ -182,9 +222,10 @@ python -m cadenza serve                  # JSON-lines RPC used by the desktop ap
 ## Architecture
 
 - **`cadenza/` (Python)** — SQLite catalog, incremental scanner and FTS search (`catalog.py`),
-  format-aware multi-value tag reader (`tag_io.py`), safe tag/cover edit engine (`editor.py`),
-  lyrics (`lyrics.py`), playlists (`playlists.py`), hygiene (`cleanup.py`), opt-in release metadata
-  with provenance (`metadata.py`), path safety (`paths.py`), and a JSON-lines RPC server (`rpc.py`).
+  shared canonical field registry (`fields.py`), format-aware multi-value tag reader (`tag_io.py`),
+  safe tag/cover edit engine (`editor.py`), lyrics (`lyrics.py`), playlists (`playlists.py`),
+  hygiene (`cleanup.py`), opt-in artist/release metadata with provenance (`metadata.py`), path
+  safety (`paths.py`), and a JSON-lines RPC server (`rpc.py`).
 - **`app/src-tauri/` (Rust)** — Tauri 2 shell. Starts the core as a sidecar, relays requests and
   progress events, and provides native dialogs and window effects.
 - **`app/src/` (React + TypeScript)** — typed RPC client, store and pages. No direct filesystem
@@ -193,8 +234,10 @@ python -m cadenza serve                  # JSON-lines RPC used by the desktop ap
   (one folder per operation with a manifest), `crash.log`. Backups are never written into a music
   folder.
 
-Multi-value fields and format quirks are being consolidated into a canonical field registry with
-format adapters; the current editor field set is intentionally conservative until that work lands.
+The registry is the single source of truth: format aliases are generated from it, `tag_values` stores
+every value (including multi-values) for queries and edits, and the UI asks the core for registry
+fields filtered by library kind. Lyrics remain a dedicated engine so a generic bulk clear cannot
+erase an embedded or sidecar lyric.
 
 ---
 
@@ -202,16 +245,16 @@ format adapters; the current editor field set is intentionally conservative unti
 
 The full ordering and acceptance criteria live in [docs/FORK_DESIGN_BRIEF.md](docs/FORK_DESIGN_BRIEF.md).
 Landed so far: catalog foundation, pristine-tag hygiene, local MCP server with approval flow,
-two-player playback (HTML audio and optional mpv), and grouped library browsing with taste signals
-and opt-in metadata. Next:
+two-player playback (HTML audio and optional mpv), grouped library browsing with taste signals,
+the shared full-field registry with music/audiobook separation, artist/album inspector panels,
+opt-in metadata with provenance, and the Batch Desk with scope insights. Next, in this order:
 
-1. Canonical field registry and raw-frame/multi-value editing, rename and parse-from-filename.
-2. Full artist/album/track pages with attributed metadata from open sources (MusicBrainz, Wikidata,
-   Wikipedia, Wikimedia Commons, Cover Art Archive, LRCLIB).
-3. Taste learning and two-seed playlist curation with chart/hotness signals, graph paths and
-   smart playlists.
+1. Standalone artist/album/track profiles with cached provenance and previewed tag corrections.
+2. Genius-style two-seed curation with deterministic scoring, explanation chips and editable drafts.
+3. Music Map / Six Degrees with sourced edges and playable paths.
 4. MCP client and external agent/provider configuration.
-5. Three-degrees/full mind-map views and the knowledge-graph explorer.
+5. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable
+   backup format and optional Last.fm/Discogs/AcoustID adapters).
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 
@@ -241,7 +284,9 @@ cargo check --manifest-path app/src-tauri/Cargo.toml   # after scripts/build_cor
 ```
 
 The Python suite generates small MP3/FLAC fixtures with `ffmpeg`, Mutagen and Pillow. It includes
-regression checks that no firmware paths or vendored device modules remain in the runtime.
+regression checks that no firmware paths or vendored device modules remain in the runtime. UI
+testing uses the real library at `/run/media/mat/500GB/Albums` added as a catalog root, not mock
+files.
 
 ---
 

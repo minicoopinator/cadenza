@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { core } from "./core";
-import type { CatalogStats, OperationDetail, PlayableTrack, Root } from "./types";
+import type { CatalogStats, LibraryKind, OperationDetail, PageId, PlayableTrack, Root, Track } from "./types";
 
 export type ActivityStatus = "running" | "done" | "error" | "cancelled";
 export type RepeatMode = "off" | "all" | "one";
+export type InspectorTab = "details" | "album" | "artist" | "tags" | "art" | "lyrics" | "taste";
 
 export interface ActivityEntry {
   id: string;
@@ -45,6 +46,15 @@ const savedTheme = read("theme") === "light" ? "light" : "dark";
 const savedVolume = (() => {
   const value = Number(read("volume") ?? 0.8);
   return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.8;
+})();
+const savedRoot = (() => {
+  const value = Number(read("cadenza-root") ?? "");
+  return Number.isInteger(value) && value > 0 ? value : null;
+})();
+const savedLibraryKind: LibraryKind = read("cadenza-library-kind") === "audiobook" ? "audiobook" : "music";
+const savedInspectorWidth = (() => {
+  const value = Number(read("cadenza-inspector-width") ?? 330);
+  return Number.isFinite(value) ? Math.max(260, Math.min(620, value)) : 330;
 })();
 const defaultSettings: Settings = {
   imageBaseUrl: "", imageApiKey: "", imageModel: "", imagePrompt: "", playback: "html",
@@ -96,6 +106,26 @@ interface Store {
   setStats: (stats: Store["stats"]) => void;
   refreshRoots: () => Promise<void>;
   refreshStats: () => Promise<void>;
+
+  /** Navigation and the shared workspace context. Selection survives page changes. */
+  page: PageId;
+  setPage: (page: PageId) => void;
+  rootId: number | null;
+  setRootId: (id: number | null) => void;
+  libraryKind: LibraryKind;
+  setLibraryKind: (kind: LibraryKind) => void;
+  selection: string[];
+  selectionTracks: Record<string, Track>;
+  setSelection: (tracks: Track[]) => void;
+  toggleSelection: (track: Track, additive?: boolean) => void;
+  clearSelection: () => void;
+  syncSelection: (tracks: Track[]) => void;
+  inspectorTab: InspectorTab;
+  inspectorOpen: boolean;
+  inspectorWidth: number;
+  setInspectorTab: (tab: InspectorTab) => void;
+  setInspectorOpen: (open: boolean) => void;
+  setInspectorWidth: (width: number) => void;
 
   activity: ActivityEntry[];
   activityOpen: boolean;
@@ -168,6 +198,53 @@ export const useStore = create<Store>((set, get) => ({
   settings: savedSettings,
   setSettings: (settings) => { write("settings", JSON.stringify(settings)); set({ settings }); },
 
+  page: "library",
+  setPage: (page) => set({ page }),
+  rootId: savedRoot,
+  setRootId: (rootId) => {
+    write("cadenza-root", rootId ? String(rootId) : "");
+    set({ rootId });
+  },
+  libraryKind: savedLibraryKind,
+  setLibraryKind: (libraryKind) => {
+    write("cadenza-library-kind", libraryKind);
+    set({ libraryKind, rootId: null });
+    void get().refreshStats();
+  },
+  selection: [],
+  selectionTracks: {},
+  setSelection: (tracks) => set({
+    selection: tracks.map((track) => track.path),
+    selectionTracks: Object.fromEntries(tracks.map((track) => [track.path, track])),
+  }),
+  toggleSelection: (track, additive = false) => set((state) => {
+    const has = state.selection.includes(track.path);
+    const selection = additive
+      ? (has ? state.selection.filter((path) => path !== track.path) : [...state.selection, track.path])
+      : (has ? [] : [track.path]);
+    return { selection, selectionTracks: { ...state.selectionTracks, [track.path]: track } };
+  }),
+  clearSelection: () => set({ selection: [], selectionTracks: {} }),
+  syncSelection: (tracks) => set((state) => {
+    if (!state.selection.length) return state;
+    const next = { ...state.selectionTracks };
+    let changed = false;
+    for (const track of tracks) {
+      if (next[track.path]) { next[track.path] = track; changed = true; }
+    }
+    return changed ? { selectionTracks: next } : state;
+  }),
+  inspectorTab: "details",
+  inspectorOpen: true,
+  inspectorWidth: savedInspectorWidth,
+  setInspectorTab: (inspectorTab) => set({ inspectorTab, inspectorOpen: true }),
+  setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
+  setInspectorWidth: (width) => {
+    const clamped = Math.max(260, Math.min(620, Math.round(width)));
+    write("cadenza-inspector-width", String(clamped));
+    set({ inspectorWidth: clamped });
+  },
+
   roots: [],
   stats: null,
   setRoots: (roots) => set({ roots }),
@@ -179,7 +256,7 @@ export const useStore = create<Store>((set, get) => ({
     } catch { /* offline */ }
   },
   refreshStats: async () => {
-    try { set({ stats: await core.stats() }); } catch { /* offline */ }
+    try { set({ stats: await core.stats(get().libraryKind) }); } catch { /* offline */ }
   },
 
   activity: [],

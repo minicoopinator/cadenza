@@ -11,27 +11,27 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import art, operations, tag_io
+from . import art, fields as registry, operations, tag_io
 from .paths import PathEscape, safe_operation, safe_relative
 
-BASE_FIELDS = ("title", "artist", "albumartist", "album", "genre", "date", "discnumber",
-               "tracknumber")
-VOICE_FIELDS = ("narrator", "series", "series_part", "volume", "rating")
-FIELDS = BASE_FIELDS + VOICE_FIELDS
-FIELD_LABELS = {"title": "Title", "artist": "Artist", "albumartist": "Album artist",
-                "album": "Album", "genre": "Genre", "date": "Year", "discnumber": "Disc",
-                "tracknumber": "Track", "narrator": "Narrator", "series": "Series",
-                "series_part": "Series part", "volume": "Volume", "rating": "Rating"}
-VOICE_ALIASES = {"narrator": ("narrator", "composer"),
-                 "series": ("series", "movementname", "mvnm"),
-                 "series_part": ("series_part", "series-part", "seriespart", "mvin"),
-                 "volume": ("volume",),
-                 "rating": ("rating", "rtng")}
+# The registry is the single source of truth for what can be edited.  CLI, MCP,
+# RPC and the UI all import FIELDS/FIELD_LABELS from here.
+FIELDS = registry.WRITE_FIELDS
+FIELD_LABELS = registry.FIELD_LABELS
 EMBED_SUFFIXES = {".mp3", ".flac", ".m4a", ".mp4", ".m4b", ".aac"}
 FOLDER_COVER = "cover.jpg"
 MAX_COVER_SIDE = 1000
 PREVIEW_SIZE = 128
 MAX_SMALL_INT = 65535
+
+# ID3 and MP4 keep track/disc numbers and totals in one physical value.
+PAIRS = {
+    "tracknumber": ("tracktotal", "TRCK", "trkn"),
+    "tracktotal": ("tracknumber", "TRCK", "trkn"),
+    "discnumber": ("disctotal", "TPOS", "disk"),
+    "disctotal": ("discnumber", "TPOS", "disk"),
+}
+INTEGER_ATOMS = {"tmpo", "cpil", "pcst", "rtng"}
 
 
 class EditError(Exception):
@@ -62,31 +62,13 @@ def _open_easy(path):
     return audio
 
 
-def _first_alias(values, keys):
-    for key in keys:
-        for value in values.get(key, []):
-            if str(value).strip():
-                return str(value).strip()
-    return ""
-
-
 def _read_all_tags(path):
-    """All editable fields, using the same tag keys the indexer understands."""
-    audio = _open_easy(path)
-    values = {}
-    for key in BASE_FIELDS:
-        try:
-            found = audio.tags.get(key) if audio.tags is not None else None
-        except Exception:
-            found = None
-        values[key] = str(found[0]) if found else ""
+    """Editable fields as plain strings; the first value of each tag wins in the UI."""
     try:
         raw = tag_io.read_values(path)
     except Exception:
         raw = {}
-    for key in VOICE_FIELDS:
-        values[key] = _first_alias(raw, VOICE_ALIASES[key])
-    return values
+    return {key: (raw.get(key) or [""])[0] for key in FIELDS}
 
 
 def read_tags(root, relative):
@@ -102,12 +84,13 @@ def scan_tracks(root):
     """[(relative path, tags dict)] for every audio file the player would index."""
     root = Path(root)
     rows = []
+    empty = {key: "" for key in FIELDS}
     for path in tag_io.visible_files(root):
         relative = path.relative_to(root).as_posix()
         try:
             rows.append((relative, read_tags(root, relative)))
         except EditError:
-            rows.append((relative, {key: "" for key in FIELDS}))
+            rows.append((relative, dict(empty)))
     return rows
 
 
@@ -230,31 +213,82 @@ def _embed_cover(audio_path, jpeg):
 
 
 def _normalise_edit(key, value):
-    value = str(value).strip()
-    if key in ("series_part", "volume") and value:
-        try:
-            number = int(value)
-        except ValueError as error:
-            raise EditError(f"{FIELD_LABELS[key]} must be a whole number") from error
-        if not 0 <= number <= MAX_SMALL_INT:
-            raise EditError(f"{FIELD_LABELS[key]} must be between 0 and {MAX_SMALL_INT}")
-        return str(number)
-    if key == "rating" and value:
-        try:
-            rating = float(value)
-        except ValueError as error:
-            raise EditError("Rating must be a number from 0 to 5") from error
-        if not 0 <= rating <= 5:
-            raise EditError("Rating must be between 0 and 5")
-        return f"{rating:g}"
-    return value
+    """Return a list of clean values, validating numeric fields."""
+    definition = registry.FIELDS.get(key)
+    if definition is None or not definition.writable:
+        return []
+    values = value if isinstance(value, (list, tuple)) else [value]
+    cleaned = [str(item).strip() for item in values if str(item).strip()]
+    if key in PAIRS:
+        index = 1 if key.endswith("total") else 0
+        numbers = []
+        for text in cleaned:
+            number = tag_io.split_pair(text)[index]
+            if not number:
+                raise EditError(f"{definition.label} must be a whole number")
+            numbers.append(str(number))
+        cleaned = numbers
+    elif definition.numeric and key != "rating":
+        numbers = []
+        for text in cleaned:
+            try:
+                number = int(text)
+            except ValueError as error:
+                raise EditError(f"{definition.label} must be a whole number") from error
+            if not 0 <= number <= MAX_SMALL_INT:
+                raise EditError(f"{definition.label} must be between 0 and {MAX_SMALL_INT}")
+            numbers.append(str(number))
+        cleaned = numbers
+    elif key == "rating":
+        for text in cleaned:
+            try:
+                rating = float(text)
+            except ValueError as error:
+                raise EditError("Rating must be a number from 0 to 5") from error
+            if not 0 <= rating <= 5:
+                raise EditError("Rating must be between 0 and 5")
+        cleaned = [f"{float(text):g}" for text in cleaned]
+    return cleaned
 
 
-def _write_voice_tags(path, edits):
-    """Write fields mutagen's easy interface doesn't know, in format-native frames."""
+def normalise_edit(key, value):
+    """Public, read-only validation used by previews and the UI."""
+    return list(_normalise_edit(key, value))
+
+
+def _pair_values(edits, existing, number_field, total_field):
+    """Merge edited number/total halves into physical (number, total) rows."""
+    numbers = edits.get(number_field)
+    totals = edits.get(total_field)
+    if numbers is None and totals is None:
+        return None
+    if numbers is None:
+        raw = existing.get(number_field) or existing.get(total_field) or []
+        numbers = [str(tag_io.split_pair(value)[0]) for value in raw]
+    if totals is None:
+        raw = existing.get(total_field) or existing.get(number_field) or []
+        totals = [str(tag_io.split_pair(value)[1]) for value in raw]
+    rows = []
+    for index in range(max(len(numbers or []), len(totals or []))):
+        number = numbers[index] if index < len(numbers or []) else "0"
+        total = totals[index] if index < len(totals or []) else "0"
+        rows.append((str(number), str(total)))
+    return rows
+
+
+def _write_fields(path, edits):
+    """Write every editable field through format-native keys.
+
+    ``edits`` maps canonical field names to lists of strings; an empty list deletes
+    the tag.  Pair fields (track/disc number and total) are combined into the single
+    physical frame/atom where the container requires it.
+    """
     from mutagen import File
-    from mutagen.id3 import ID3, MVIN, MVNM, TPRO, TXXX
+    from mutagen.id3 import ID3, Frames, TXXX
     from mutagen.mp4 import MP4FreeForm, MP4Tags
+    from mutagen.apev2 import APEv2
+    from mutagen.asf import ASFTags
+
     try:
         audio = File(path)
     except Exception as error:
@@ -268,81 +302,147 @@ def _write_voice_tags(path, edits):
         except Exception as error:
             raise EditError(f"can't add tags to {path.name}: {error}") from error
         tags = audio.tags
+
+    try:
+        existing = tag_io.read_values(path)
+    except Exception:
+        existing = {}
+    pairs = {}
+    for number_field, total_field in (("tracknumber", "tracktotal"),
+                                      ("discnumber", "disctotal")):
+        if number_field in edits or total_field in edits:
+            pairs[number_field] = _pair_values(edits, existing, number_field, total_field)
+
     if isinstance(tags, ID3):
-        # Narrator uses a TXXX frame so it never collides with composer; volume uses
-        # TPRO as a clean numeric home.
-        frames = {"series": MVNM, "series_part": MVIN, "volume": TPRO}
-        frame_ids = {"series": "MVNM", "series_part": "MVIN", "volume": "TPRO"}
-        for key, value in edits.items():
-            if key == "narrator":
-                tags.delall("TXXX:narrator")
-                if value:
-                    tags.add(TXXX(encoding=3, desc="narrator", text=[value]))
+        for field, values in edits.items():
+            if field in PAIRS:
                 continue
-            if key == "rating":
-                tags.delall("TXXX:rating")
-                if value:
-                    tags.add(TXXX(encoding=3, desc="rating", text=[value]))
-                continue
-            frame_id = frame_ids[key]
-            if value == "":
-                if frame_id in tags:
-                    del tags[frame_id]
-            else:
-                tags.add(frames[key](encoding=3, text=[value]))
-        audio.save()
-        return
-    if isinstance(tags, MP4Tags):
-        names = {"narrator": "\xa9wrt", "series": "mvnm", "series_part": "mvin",
-                 "volume": "volm"}
-        for key, value in edits.items():
-            if key == "rating":
-                name = "----:com.apple.itunes:rating"
-                if value == "":
-                    if name in tags:
-                        del tags[name]
+            key = registry.write_key(field, "id3")
+            if field in registry.ID3_FRAMES:
+                if values:
+                    tags.setall(key, [Frames[key](encoding=3, text=values)])
                 else:
-                    tags[name] = [MP4FreeForm(value.encode("utf-8"))]
-                continue
-            name = names[key]
-            if value == "":
-                if name in tags:
-                    del tags[name]
+                    tags.delall(key)
             else:
-                tags[name] = [value]
+                tags.delall(f"TXXX:{key}")
+                if values:
+                    tags.add(TXXX(encoding=3, desc=key, text=values))
+        for number_field, rows in pairs.items():
+            frame_id = PAIRS[number_field][1]
+            texts = []
+            for number, total in rows:
+                texts.append(f"{number}/{total}" if total != "0" else number)
+            if texts:
+                tags.setall(frame_id, [Frames[frame_id](encoding=3, text=texts)])
+            else:
+                tags.delall(frame_id)
         audio.save()
         return
-    from mutagen.apev2 import APEv2
-    from mutagen.asf import ASFUnicodeAttribute, ASFTags
+
+    if isinstance(tags, MP4Tags):
+        for field, values in edits.items():
+            if field in PAIRS:
+                continue
+            atom = registry.write_key(field, "mp4")
+            if values:
+                if atom in INTEGER_ATOMS:
+                    tags[atom] = [int(value) for value in values]
+                elif atom.startswith("----:"):
+                    tags[atom] = [MP4FreeForm(value.encode("utf-8")) for value in values]
+                else:
+                    tags[atom] = list(values)
+            elif atom in tags:
+                del tags[atom]
+        for number_field, rows in pairs.items():
+            atom = PAIRS[number_field][2]
+            values = [(int(number) if number else 0, int(total) if total else 0)
+                      for number, total in rows]
+            if values:
+                tags[atom] = values
+            elif atom in tags:
+                del tags[atom]
+        audio.save()
+        return
+
     if isinstance(tags, APEv2):
-        names = {"narrator": "Narrator", "series": "Series", "series_part": "Series-Part",
-                 "volume": "Volume", "rating": "Rating"}
-        wrap = lambda value: value
-    elif isinstance(tags, ASFTags):
-        names = {"narrator": "Narrator", "series": "Series", "series_part": "WM/SeriesPart",
-                 "volume": "WM/Volume", "rating": "Rating"}
-        wrap = ASFUnicodeAttribute
-    else:
-        names = {"narrator": "Narrator", "series": "Series", "series_part": "Series-Part",
-                 "volume": "Volume", "rating": "rating"}
-        wrap = lambda value: [value]
-    for key, value in edits.items():
-        name = names[key]
-        if value == "":
-            if name in tags:
-                del tags[name]
-        else:
-            tags[name] = wrap(value)
+        for field, values in edits.items():
+            if field in PAIRS:
+                continue
+            key = registry.write_key(field, "ape")
+            if values:
+                tags[key] = list(values)
+            elif key in tags:
+                del tags[key]
+        for number_field, rows in pairs.items():
+            key = registry.write_key(number_field, "ape")
+            texts = ["/".join(part for part in row if part != "0") for row in rows]
+            if texts:
+                tags[key] = texts
+            elif key in tags:
+                del tags[key]
+        audio.save()
+        return
+
+    if isinstance(tags, ASFTags):
+        for field, values in edits.items():
+            if field in PAIRS:
+                continue
+            key = registry.write_key(field, "asf")
+            if values:
+                tags[key] = list(values)
+            elif key in tags:
+                del tags[key]
+        for number_field, rows in pairs.items():
+            key = registry.write_key(number_field, "asf")
+            texts = ["/".join(part for part in row if part != "0") for row in rows]
+            if texts:
+                tags[key] = texts
+            elif key in tags:
+                del tags[key]
+        audio.save()
+        return
+
+    # FLAC, Ogg Vorbis, Opus and any other Vorbis-comment container.
+    for field, values in edits.items():
+        key = registry.write_key(field, "vorbis")
+        if values:
+            tags[key] = list(values)
+        elif key in tags:
+            del tags[key]
     audio.save()
+
+
+def _values_match(field, expected, found):
+    """Compare normalised values, allowing for shared number/total physical tags."""
+    expected = list(expected)
+    if field in ("tracknumber", "tracktotal", "discnumber", "disctotal"):
+        number_field = "tracknumber" if field.startswith("track") else "discnumber"
+        raw = found.get(number_field) or found.get(field) or []
+        index = 1 if field.endswith("total") else 0
+        wanted = [tag_io.split_pair(value)[index] for value in expected]
+        actual = [tag_io.split_pair(value)[index] for value in raw]
+        return [value for value in wanted if value] == [value for value in actual if value]
+    actual = list(found.get(field, []))
+    if field == "rating":
+        try:
+            return [f"{float(value):g}" for value in expected] == [
+                f"{float(value):g}" for value in actual]
+        except ValueError:
+            return expected == actual
+    definition = registry.FIELDS.get(field)
+    if definition is not None and definition.numeric:
+        normalise = lambda values: [str(tag_io.parse_number(value)) for value in values]
+        return normalise(expected) == normalise(actual)
+    return expected == actual
 
 
 def _verify(temp, changes, cover):
     audio = _open_easy(temp)
-    found_values = _read_all_tags(temp)
-    for key, value in changes.items():
-        got = found_values.get(key, "")
-        if got != value:
-            raise EditError(f"verification failed for {key}: wrote {value!r}, read {got!r}")
+    found_values = tag_io.read_values(temp)
+    for key, expected in changes.items():
+        if not _values_match(key, expected, found_values):
+            raise EditError(f"verification failed for {key}: wrote {expected!r}, "
+                            f"read {found_values.get(key, [])!r}")
     if audio.info is None or audio.info.length <= 0:
         raise EditError("verification failed: the audio stream no longer reads")
     if cover is not None and art.chosen_picture(art.embedded_pictures(temp)) is None:
@@ -405,12 +505,25 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
 
     for index, (original, relative, fields) in enumerate(checked):
         try:
-            edits = {k: _normalise_edit(k, v) for k, v in fields.items() if k in FIELDS}
+            edits = {}
+            inferred_totals = {}
+            for key, value in fields.items():
+                raw_values = value if isinstance(value, (list, tuple)) else [value]
+                if key in ("tracknumber", "discnumber"):
+                    total_field = PAIRS[key][0]
+                    for raw in raw_values:
+                        total = tag_io.split_pair(raw)[1]
+                        if total:
+                            inferred_totals.setdefault(total_field, []).append(str(total))
+                for normalised in _normalise_edit(key, value):
+                    edits.setdefault(key, []).append(normalised)
+            # A "3/12" number edit carries its own total; an explicit total edit wins.
+            for total_field, values in inferred_totals.items():
+                if total_field not in fields:
+                    edits[total_field] = values
         except EditError as error:
             result.skipped[relative] = str(error)
             continue
-        base_edits = {k: v for k, v in edits.items() if k in BASE_FIELDS}
-        voice_edits = {k: v for k, v in edits.items() if k in VOICE_FIELDS}
         if per_cover is not None and str(original) not in per_cover:
             result.skipped[relative] = "no current cover art to resize"
             continue
@@ -432,19 +545,8 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
             manifest["files"].append({"path": relative, "backup": str(saved.relative_to(backup_dir))})
             _write_manifest(backup_dir, manifest)
             shutil.copy2(original, temp)
-            if base_edits:
-                audio = _open_easy(temp)
-                if audio.tags is None:
-                    audio.add_tags()
-                for key, value in base_edits.items():
-                    if value == "":
-                        if key in audio.tags:
-                            del audio.tags[key]
-                    else:
-                        audio.tags[key] = [value]
-                audio.save()
-            if voice_edits:
-                _write_voice_tags(temp, voice_edits)
+            if edits:
+                _write_fields(temp, edits)
             if embeds:
                 _embed_cover(temp, file_jpeg)
             _verify(temp, edits, file_jpeg if embeds else None)

@@ -1,25 +1,26 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Toaster } from "sonner";
 import { ActivityCenter } from "./components/ActivityCenter";
 import { NowPlaying } from "./components/NowPlaying";
 import { PlayerBar } from "./components/PlayerBar";
-import { Sidebar, type PageId } from "./components/Sidebar";
+import { Sidebar } from "./components/Sidebar";
 import { TooltipProvider } from "./components/ui";
 import { core } from "./lib/core";
 import { useStore } from "./lib/store";
+import type { PageId } from "./lib/types";
 import { useMediaIntegration } from "./lib/useMediaIntegration";
 import { AboutPage } from "./pages/AboutPage";
+import { BatchDeskPage } from "./pages/BatchDeskPage";
 import { HygienePage } from "./pages/HygienePage";
 import { LibraryPage } from "./pages/LibraryPage";
-import { LyricsPage } from "./pages/LyricsPage";
 import { PlaylistsPage } from "./pages/PlaylistsPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { TagsPage } from "./pages/TagsPage";
 
 export default function App() {
-  const [page, setPage] = useState<PageId>("library");
-  const { setConnected, vibrant, setVibrant, refreshRoots, refreshStats, refreshHistory, theme } = useStore();
+  const {
+    setConnected, vibrant, setVibrant, refreshRoots, refreshStats, refreshHistory, theme,
+    page, setPage, fullscreen, setInspectorTab, setInspectorOpen,
+  } = useStore();
   useMediaIntegration();
 
   useEffect(() => {
@@ -35,23 +36,34 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
+      if (fullscreen) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        window.dispatchEvent(new CustomEvent("cadenza:toggle-sidebar"));
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey || event.metaKey) {
+        if (key === "b") {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent("cadenza:toggle-sidebar"));
+          return;
+        }
+        const pages: Record<string, PageId> = {
+          "1": "library", "2": "batch", "3": "playlists", "4": "hygiene", "5": "settings", "6": "about",
+        };
+        if (pages[event.key]) { event.preventDefault(); setPage(pages[event.key]); }
         return;
       }
-      const map: Record<string, PageId> = {
-        "1": "library", "2": "tags", "3": "lyrics", "4": "playlists",
-        "5": "hygiene", "6": "settings", "7": "about",
+      const tools: Record<string, "details" | "tags" | "art" | "lyrics" | "taste"> = {
+        i: "details", e: "tags", c: "art", l: "lyrics", t: "taste",
       };
-      if (map[event.key]) { event.preventDefault(); setPage(map[event.key]); }
+      if (tools[key]) {
+        event.preventDefault();
+        setInspectorTab(tools[key]);
+        setInspectorOpen(true);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [fullscreen, setPage, setInspectorTab, setInspectorOpen]);
 
   return (
     <TooltipProvider>
@@ -60,17 +72,14 @@ export default function App() {
         <Sidebar page={page} onPage={setPage} />
         <main className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="min-h-0 flex-1">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div key={page} className="h-full" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
-                {page === "library" && <LibraryPage />}
-                {page === "tags" && <TagsPage />}
-                {page === "lyrics" && <LyricsPage />}
-                {page === "playlists" && <PlaylistsPage />}
-                {page === "hygiene" && <HygienePage />}
-                {page === "settings" && <SettingsPage />}
-                {page === "about" && <AboutPage />}
-              </motion.div>
-            </AnimatePresence>
+            <div className="h-full">
+              {page === "library" && <LibraryPage />}
+              {page === "batch" && <BatchDeskPage />}
+              {page === "playlists" && <PlaylistsPage />}
+              {page === "hygiene" && <HygienePage />}
+              {page === "settings" && <SettingsPage />}
+              {page === "about" && <AboutPage />}
+            </div>
           </div>
           <PlayerBar />
         </main>

@@ -17,11 +17,12 @@ from pathlib import Path
 
 from . import tag_io
 
-PARSER_VERSION = "cadenza-1"
+PARSER_VERSION = "cadenza-2"
 DEFAULT_DB_NAME = "catalog.sqlite3"
 # Commit periodically during a large scan so an interrupted run keeps its work.
 SCAN_COMMIT_BATCH = 500
 TASTE_FIELDS = ("favorite", "liked", "play_count", "skip_count", "last_played_ns")
+ROOT_KINDS = ("music", "audiobook")
 
 
 class CatalogError(Exception):
@@ -63,7 +64,8 @@ CREATE TABLE IF NOT EXISTS roots (
     label TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
     last_scan_ns INTEGER,
-    parser_version TEXT NOT NULL DEFAULT ''
+    parser_version TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'music'
 );
 CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY,
@@ -220,6 +222,9 @@ class Catalog:
                 if column not in columns:
                     db.execute(f"ALTER TABLE tracks ADD COLUMN {column} "
                                + ("INTEGER" if column != "last_played_ns" else "INTEGER"))
+            root_columns = {row["name"] for row in db.execute("PRAGMA table_info(roots)")}
+            if "kind" not in root_columns:
+                db.execute("ALTER TABLE roots ADD COLUMN kind TEXT NOT NULL DEFAULT 'music'")
             db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', '1')")
             db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('parser_version', ?)",
                        (PARSER_VERSION,))
@@ -259,7 +264,7 @@ class Catalog:
 
     # ---- roots ----------------------------------------------------------------------------
 
-    def add_root(self, path, label=None):
+    def add_root(self, path, label=None, kind=None):
         path = Path(path).expanduser()
         try:
             path = path.resolve(strict=True)
@@ -267,16 +272,23 @@ class Catalog:
             raise CatalogError(f"folder is unavailable: {error}") from error
         if not path.is_dir():
             raise CatalogError(f"{path} is not a folder")
+        if kind is not None and kind not in ROOT_KINDS:
+            raise CatalogError(f"unknown library kind: {kind}")
         with self.connection() as db:
             existing = db.execute("SELECT id FROM roots WHERE path=?", (str(path),)).fetchone()
             if existing:
-                db.execute("UPDATE roots SET label=?, enabled=1 WHERE id=?",
-                           (label or "", existing["id"]))
+                if kind is None:
+                    db.execute("UPDATE roots SET label=?, enabled=1 WHERE id=?",
+                               (label or "", existing["id"]))
+                else:
+                    db.execute("UPDATE roots SET label=?, enabled=1, kind=? WHERE id=?",
+                               (label or "", kind, existing["id"]))
                 root_id = existing["id"]
             else:
                 cursor = db.execute(
-                    "INSERT INTO roots(path, label, enabled, parser_version) VALUES(?, ?, 1, '')",
-                    (str(path), label or ""))
+                    "INSERT INTO roots(path, label, enabled, parser_version, kind) "
+                    "VALUES(?, ?, 1, '', ?)",
+                    (str(path), label or "", kind or "music"))
                 root_id = cursor.lastrowid
             db.commit()
         return self.get_root(root_id)
@@ -311,6 +323,16 @@ class Catalog:
     def set_root_enabled(self, root_id, enabled):
         with self.connection() as db:
             cursor = db.execute("UPDATE roots SET enabled=? WHERE id=?", (int(bool(enabled)), root_id))
+            db.commit()
+            if not cursor.rowcount:
+                raise CatalogError(f"unknown library root {root_id}")
+        return self.get_root(root_id)
+
+    def set_root_kind(self, root_id, kind):
+        if kind not in ROOT_KINDS:
+            raise CatalogError(f"unknown library kind: {kind}")
+        with self.connection() as db:
+            cursor = db.execute("UPDATE roots SET kind=? WHERE id=?", (kind, root_id))
             db.commit()
             if not cursor.rowcount:
                 raise CatalogError(f"unknown library root {root_id}")
@@ -351,7 +373,7 @@ class Catalog:
         db.execute("DELETE FROM tag_values WHERE file_id=?", (file_id,))
         db.executemany(
             "INSERT INTO tag_values(file_id, field, value, position) VALUES(?, ?, ?, ?)",
-            [(file_id, field, position, value)
+            [(file_id, field, value, position)
              for field, position, value in tag_io.iter_tag_values(info["tags"])])
         info = {key: value for key, value in info.items()
                 if key not in ("tags", "_relative")}
@@ -534,6 +556,9 @@ class Catalog:
         params = params or {}
         where = ["f.missing=0"]
         values = []
+        if params.get("library_kind") in ROOT_KINDS:
+            where.append("f.root_id IN (SELECT id FROM roots WHERE kind=?)")
+            values.append(params["library_kind"])
         if params.get("root_id") is not None:
             where.append("f.root_id=?")
             values.append(int(params["root_id"]))
@@ -544,7 +569,8 @@ class Catalog:
                 values.append(self._fts_expression(text))
             else:
                 where.append("(" + " OR ".join(
-                    f"LOWER(COALESCE(t.{field}, '')) LIKE ?" for field in tag_io.SEARCH_FIELDS
+                    f"LOWER(COALESCE(t.{'album_artist' if field == 'albumartist' else field}, '')) LIKE ?"
+                    for field in tag_io.SEARCH_FIELDS
                 ) + " OR LOWER(f.path) LIKE ?)")
                 values.extend(["%" + text.lower() + "%"] * (len(tag_io.SEARCH_FIELDS) + 1))
         for field in ("artist", "album_artist", "album", "genre", "codec"):
@@ -574,6 +600,16 @@ class Catalog:
         if params.get("played_from") is not None:
             where.append("t.last_played_ns>=?")
             values.append(int(params["played_from"]))
+        if params.get("tag_field"):
+            field = str(params["tag_field"]).strip().lower()
+            value = str(params.get("tag_value") or "").strip()
+            where.append("EXISTS (SELECT 1 FROM tag_values tv WHERE tv.file_id=t.file_id "
+                         "AND tv.field=?)")
+            values.append(field)
+            if value:
+                where.append("EXISTS (SELECT 1 FROM tag_values tv WHERE tv.file_id=t.file_id "
+                             "AND tv.field=? AND LOWER(tv.value) LIKE ?)")
+                values.extend([field, "%" + value.lower() + "%"])
         if params.get("folder"):
             folder = str(params["folder"]).rstrip("/\\")
             where.append("(f.path=? OR substr(f.path, 1, ?)=?)")
@@ -729,6 +765,51 @@ class Catalog:
         return {"items": items, "total": total, "page": page, "page_size": page_size,
                 "has_more": offset + len(items) < total, "kind": kind}
 
+    def album_detail(self, artist, album, params=None):
+        """Every track of one album with all tags, plus values shared by the whole album.
+
+        The editor uses ``shared`` for album-level fields and ``tracks`` for the
+        fine-grained track stepper, so one screen can do both kinds of edit.
+        """
+        params = dict(params or {})
+        params.update({"artist": artist, "album": album, "page_size": 1000})
+        clause, values = self._library_where(params)
+        with self.connection() as db:
+            rows = db.execute(f"""
+                SELECT f.id AS file_id, f.path, r.path AS root_path,
+                       t.title, t.track_no, t.disc_no, t.duration_ms, t.rating,
+                       t.liked, t.play_count
+                  FROM tracks t JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id
+                 WHERE {clause}
+                 ORDER BY t.disc_no, t.track_no, f.path
+            """, values).fetchall()
+            tag_rows = db.execute(f"""
+                SELECT tv.file_id, tv.field, tv.value, tv.position
+                  FROM tag_values tv
+                  JOIN tracks t ON t.file_id=tv.file_id
+                  JOIN files f ON f.id=t.file_id
+                 WHERE {clause}
+                 ORDER BY tv.file_id, tv.field, tv.position
+            """, values).fetchall()
+        by_file = {}
+        for row in tag_rows:
+            by_file.setdefault(row["file_id"], {}).setdefault(row["field"], []).append(row["value"])
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["relative"] = self._relative(row["path"], row["root_path"])
+            item["tags"] = by_file.get(row["file_id"], {})
+            items.append(item)
+        shared = {}
+        if items:
+            fields = set().union(*(set(item["tags"]) for item in items))
+            for field in fields:
+                first = items[0]["tags"].get(field) or []
+                if first and all((item["tags"].get(field) or []) == first for item in items):
+                    shared[field] = first if len(first) > 1 else first[0]
+        return {"artist": str(artist or ""), "album": str(album or ""),
+                "tracks": items, "shared": shared}
+
     @staticmethod
     def _root_path_for(path, roots):
         for root in roots:
@@ -858,19 +939,26 @@ class Catalog:
             "recently_played": [self._item_from_row(row) for row in recent_rows],
         }
 
-    def stats(self):
+    def stats(self, library_kind=None):
+        where, values = "", []
+        if library_kind in ROOT_KINDS:
+            where, values = "WHERE r.kind=?", [library_kind]
         with self.connection() as db:
-            row = db.execute("""
+            row = db.execute(f"""
                 SELECT COUNT(*) AS files,
-                       SUM(CASE WHEN missing=0 THEN 1 ELSE 0 END) AS tracks,
-                       SUM(CASE WHEN missing=1 THEN 1 ELSE 0 END) AS missing,
-                       SUM(COALESCE((SELECT duration_ms FROM tracks WHERE file_id=files.id), 0)) AS duration_ms
-                  FROM files
-            """).fetchone()
-            artists = db.execute("SELECT COUNT(DISTINCT artist) FROM tracks").fetchone()[0]
+                       SUM(CASE WHEN f.missing=0 THEN 1 ELSE 0 END) AS tracks,
+                       SUM(CASE WHEN f.missing=1 THEN 1 ELSE 0 END) AS missing,
+                       SUM(COALESCE((SELECT duration_ms FROM tracks WHERE file_id=f.id), 0)) AS duration_ms
+                  FROM files f JOIN roots r ON r.id=f.root_id {where}
+            """, values).fetchone()
+            scoped = ("FROM tracks t JOIN files f ON f.id=t.file_id "
+                      "JOIN roots r ON r.id=f.root_id " + where)
+            artists = db.execute(f"SELECT COUNT(DISTINCT t.artist) {scoped}", values).fetchone()[0]
             albums = db.execute(
-                "SELECT COUNT(DISTINCT album_artist || char(0) || album) FROM tracks").fetchone()[0]
-            roots = db.execute("SELECT COUNT(*) FROM roots").fetchone()[0]
+                f"SELECT COUNT(DISTINCT t.album_artist || char(0) || t.album) {scoped}",
+                values).fetchone()[0]
+            roots = db.execute(
+                f"SELECT COUNT(*) FROM roots {'WHERE kind=?' if where else ''}", values).fetchone()[0]
         return {
             "files": row["files"] or 0, "tracks": row["tracks"] or 0,
             "missing": row["missing"] or 0, "artists": artists, "albums": albums,

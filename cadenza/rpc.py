@@ -17,7 +17,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import (__version__, ai_art, catalog, cleanup, core, editor, lyrics,
+from . import (__version__, ai_art, catalog, cleanup, core, editor, fields, lyrics,
                mcp_server, playlists, playerctl, pristine, replaygain)
 from .paths import PathEscape
 
@@ -123,7 +123,7 @@ def browse_dirs(params, emit):
 @method()
 def catalog_root_add(params, emit):
     try:
-        return catalog.Catalog().add_root(params["path"], params.get("label"))
+        return catalog.Catalog().add_root(params["path"], params.get("label"), params.get("kind"))
     except (catalog.CatalogError, OSError) as error:
         raise RpcError(str(error), "catalog") from error
 
@@ -143,6 +143,14 @@ def catalog_root_set_enabled(params, emit):
     return catalog.Catalog().set_root_enabled(params["root_id"], params.get("enabled", True))
 
 
+@method()
+def catalog_root_set_kind(params, emit):
+    try:
+        return catalog.Catalog().set_root_kind(params["root_id"], params["kind"])
+    except catalog.CatalogError as error:
+        raise RpcError(str(error), "catalog") from error
+
+
 @method(heavy=True)
 def catalog_scan(params, emit):
     try:
@@ -159,13 +167,42 @@ def catalog_query(params, emit):
 
 @method()
 def catalog_stats(params, emit):
-    return catalog.Catalog().stats()
+    return catalog.Catalog().stats(params.get("library_kind"))
 
 
 @method()
 def library_groups(params, emit):
     """Artist/album aggregates for grid and list views."""
     return catalog.Catalog().groups(params.get("kind", "albums"), params)
+
+
+@method()
+def field_registry(params, emit):
+    """All tag fields grouped for one library type; drives the inspector editor."""
+    kind = params.get("library_kind", "music")
+    if kind not in catalog.ROOT_KINDS:
+        raise RpcError(f"unknown library kind: {kind}", "catalog")
+    return {
+        "kind": kind,
+        "labels": fields.GROUP_LABELS,
+        "order": list(fields.GROUP_ORDER),
+        "groups": [
+            {"key": key, "label": label,
+             "fields": [{"name": item.name, "label": item.label, "multi": item.multi,
+                         "numeric": item.numeric, "writable": item.writable,
+                         "reason": item.read_only_reason}
+                        for item in items]}
+            for key, label, items in fields.grouped_fields(kind)
+        ],
+    }
+
+
+@method()
+def album_detail(params, emit):
+    """Album-wide and per-track tags in one call, for shared and fine-grained edits."""
+    if not params.get("album"):
+        raise RpcError("choose an album first", "catalog")
+    return catalog.Catalog().album_detail(params.get("artist"), params["album"], params)
 
 
 @method()
@@ -197,6 +234,17 @@ def metadata_album(params, emit):
         return metadata.lookup_album(
             params["artist"], params["album"], barcode=params.get("barcode"),
             refresh=bool(params.get("refresh")), progress=emit)
+    except metadata.MetadataError as error:
+        raise RpcError(str(error), "metadata") from error
+
+
+@method(heavy=True)
+def metadata_artist(params, emit):
+    """Opt-in artist lookup; writes only the local metadata cache."""
+    from . import metadata
+    try:
+        return metadata.lookup_artist(params["artist"],
+                                      refresh=bool(params.get("refresh")), progress=emit)
     except metadata.MetadataError as error:
         raise RpcError(str(error), "metadata") from error
 
@@ -254,6 +302,19 @@ def tags(params, emit):
     return [{"path": path, "tags": values} for path, values in rows]
 
 
+@method()
+def tags_read(params, emit):
+    """Read all editable tags for a small, explicit set of tracks."""
+    root = params["path"]
+    rows = []
+    for relative in params.get("tracks", []):
+        try:
+            rows.append({"path": relative, "tags": editor.read_tags(root, relative)})
+        except editor.EditError as error:
+            rows.append({"path": relative, "tags": {}, "error": str(error)})
+    return rows
+
+
 @method(heavy=True)
 def apply_edits(params, emit):
     cover = image_bytes(params)
@@ -275,6 +336,29 @@ def apply_edits(params, emit):
         [str(Path(params["path"]).resolve() / path) for path in result.changed])
     return {"operation": result.operation, "changed": result.changed,
             "skipped": result.skipped, "covers_written": result.covers_written}
+
+
+@method()
+def edits_preview(params, emit):
+    """Read-only batch preview: what a job would write, file by file."""
+    rows = []
+    for relative, fields in (params.get("changes") or {}).items():
+        try:
+            current = editor.read_tags(params["path"], relative)
+        except editor.EditError as error:
+            rows.append({"path": relative, "current": {}, "planned": {}, "error": str(error)})
+            continue
+        planned = {}
+        error = None
+        try:
+            for key, value in fields.items():
+                values = editor.normalise_edit(key, value)
+                planned[key] = values
+        except editor.EditError as problem:
+            error = str(problem)
+            planned = {}
+        rows.append({"path": relative, "current": current, "planned": planned, "error": error})
+    return {"items": rows, "total": len(rows)}
 
 
 @method(heavy=True)

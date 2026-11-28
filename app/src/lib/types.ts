@@ -1,3 +1,9 @@
+/** Top-level navigation destinations. Tools live inside the library workspace. */
+export type PageId = "library" | "batch" | "playlists" | "hygiene" | "settings" | "about";
+
+/** Roots are typed so music and spoken-word collections never share editing rules. */
+export type LibraryKind = "music" | "audiobook";
+
 export interface Root {
   id: number;
   path: string;
@@ -5,6 +11,7 @@ export interface Root {
   enabled: number;
   last_scan_ns: number | null;
   parser_version: string;
+  kind: LibraryKind;
   tracks: number;
   albums: number;
 }
@@ -168,6 +175,62 @@ export interface AlbumMetadata {
   images: MetadataImage[];
   fetched_ns: number;
   cached: boolean;
+}
+
+export interface ArtistDiscographyItem {
+  title: string;
+  year: string;
+  type: string;
+  mbid: string;
+}
+
+export interface ArtistMetadata extends AlbumMetadata {
+  discography: ArtistDiscographyItem[];
+}
+
+/** One field as advertised by the Python registry. */
+export interface FieldDefinition {
+  name: string;
+  label: string;
+  multi: boolean;
+  numeric: boolean;
+  writable: boolean;
+  reason: string;
+}
+
+export interface FieldGroup {
+  key: string;
+  label: string;
+  fields: FieldDefinition[];
+}
+
+export interface FieldRegistry {
+  kind: LibraryKind;
+  labels: Record<string, string>;
+  order: string[];
+  groups: FieldGroup[];
+}
+
+/** Album-wide tags plus the fine-grained per-track values. */
+export interface AlbumDetail {
+  artist: string;
+  album: string;
+  tracks: Array<{
+    file_id: number;
+    path: string;
+    relative: string;
+    root_path: string;
+    title: string;
+    track_no: number | null;
+    disc_no: number | null;
+    duration_ms: number | null;
+    rating: number | null;
+    liked: number | null;
+    play_count: number;
+    tags: Record<string, string[]>;
+  }>;
+  /** Fields with an identical value across every track of the album. */
+  shared: Record<string, string | string[]>;
 }
 
 export interface BrowseDirsResult {

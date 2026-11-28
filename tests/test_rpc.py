@@ -171,3 +171,116 @@ def test_mcp_server_config_over_rpc(monkeypatch, tmp_path):
     removed = call({"id": 4, "method": "mcp_server_remove", "params": {"id": server_id}},
                    monkeypatch, tmp_path)
     assert removed[4]["result"]["removed"] is True
+
+
+def test_field_registry_album_detail_and_tags_read(monkeypatch, tmp_path, library):
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+
+    music = call({"id": 3, "method": "field_registry", "params": {"library_kind": "music"}},
+                 monkeypatch, tmp_path)[3]["result"]
+    book = call({"id": 4, "method": "field_registry", "params": {"library_kind": "audiobook"}},
+                monkeypatch, tmp_path)[4]["result"]
+    music_names = {field["name"] for group in music["groups"] for field in group["fields"]}
+    book_names = {field["name"] for group in book["groups"] for field in group["fields"]}
+    assert "title" in music_names and "tracknumber" in music_names
+    assert "narrator" not in music_names and "podcast" not in music_names
+    assert {"narrator", "series", "author", "volume"}.issubset(book_names)
+
+    detail = call({"id": 5, "method": "album_detail",
+                   "params": {"artist": "Alice Ash", "album": "Album 01"}},
+                  monkeypatch, tmp_path)[5]["result"]
+    assert detail["artist"] == "Alice Ash"
+    assert len(detail["tracks"]) == 4
+    assert detail["shared"]["album"] == "Album 01"
+    assert detail["shared"]["genre"] == "Folk"
+    assert detail["tracks"][0]["tags"]["title"] == ["Song 001"]
+
+    relative = detail["tracks"][0]["relative"]
+    rows = call({"id": 6, "method": "tags_read",
+                 "params": {"path": str(library), "tracks": [relative]}},
+                monkeypatch, tmp_path)[6]["result"]
+    assert rows[0]["tags"]["title"] == "Song 001"
+    assert rows[0]["tags"]["genre"] == "Folk"
+
+
+def test_library_kind_filters_views_and_stats(monkeypatch, tmp_path, library):
+    from make_test_library import build
+
+    books = tmp_path / "books"
+    build(books, 3, tracks_per_album=3)
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    added = call({"id": 2, "method": "catalog_root_add",
+                  "params": {"path": str(books), "kind": "audiobook", "label": "Books"}},
+                 monkeypatch, tmp_path)
+    assert added[2]["result"]["kind"] == "audiobook"
+    call({"id": 3, "method": "catalog_scan"}, monkeypatch, tmp_path)
+
+    music = call({"id": 4, "method": "catalog_query",
+                  "params": {"library_kind": "music", "page_size": 100}},
+                 monkeypatch, tmp_path)[4]["result"]
+    book = call({"id": 5, "method": "catalog_query",
+                 "params": {"library_kind": "audiobook", "page_size": 100}},
+                monkeypatch, tmp_path)[5]["result"]
+    assert music["total"] == 12
+    assert book["total"] == 3
+
+    stats = call({"id": 6, "method": "catalog_stats", "params": {"library_kind": "audiobook"}},
+                 monkeypatch, tmp_path)[6]["result"]
+    assert stats["tracks"] == 3
+    assert stats["roots"] == 1
+    groups = call({"id": 7, "method": "library_groups",
+                   "params": {"kind": "albums", "library_kind": "audiobook"}},
+                  monkeypatch, tmp_path)[7]["result"]
+    assert groups["total"] == 1
+
+    call({"id": 8, "method": "catalog_root_set_kind",
+          "params": {"root_id": added[2]["result"]["id"], "kind": "music"}},
+         monkeypatch, tmp_path)
+    music = call({"id": 9, "method": "catalog_query",
+                  "params": {"library_kind": "music", "page_size": 100}},
+                 monkeypatch, tmp_path)[9]["result"]
+    assert music["total"] == 15
+
+
+def test_generic_tag_value_filter(monkeypatch, tmp_path, library):
+    from cadenza import catalog, editor
+
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    track = next(p.relative_to(library).as_posix() for p in library.rglob("*.mp3"))
+    editor.apply(library, {track: {"label": "Special Label"}})
+    call({"id": 3, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    page = call({"id": 4, "method": "catalog_query",
+                 "params": {"tag_field": "label", "tag_value": "special", "page_size": 100}},
+                monkeypatch, tmp_path)[4]["result"]
+    assert page["total"] == 1
+    assert page["items"][0]["path"] == str(library / track)
+
+
+def test_edits_preview_is_read_only_and_validates(monkeypatch, tmp_path, library):
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    page = call({"id": 3, "method": "catalog_query", "params": {"page_size": 1}},
+                monkeypatch, tmp_path)[3]["result"]
+    track = page["items"][0]
+    original = (library / track["relative"]).read_bytes()
+    preview = call({"id": 4, "method": "edits_preview", "params": {
+        "path": str(library), "changes": {
+            track["relative"]: {"genre": ["Rock", "Jazz"], "mb_release_id": "release-1"},
+        }}}, monkeypatch, tmp_path)[4]["result"]
+    assert preview["total"] == 1
+    assert preview["items"][0]["planned"]["genre"] == ["Rock", "Jazz"]
+    assert preview["items"][0]["current"]["genre"] == "Folk"
+    assert (library / track["relative"]).read_bytes() == original
+
+    invalid = call({"id": 5, "method": "edits_preview", "params": {
+        "path": str(library), "changes": {track["relative"]: {"tracknumber": "not a number"}},
+    }}, monkeypatch, tmp_path)[5]["result"]
+    assert invalid["items"][0]["error"]
+    assert invalid["items"][0]["planned"] == {}

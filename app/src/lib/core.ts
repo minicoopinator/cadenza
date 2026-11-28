@@ -3,7 +3,8 @@
 import type {
   AudioDevice, BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview,
   CoverResizeOptions, CoverSource, EditResult, HygieneScan, ImageGenerateOptions,
-  ImageModelResult, AlbumMetadata, LibraryData, LibraryFolders, MetadataSource,
+  ImageModelResult, AlbumMetadata, AlbumDetail, ArtistMetadata, FieldRegistry,
+  LibraryData, LibraryFolders, LibraryKind, MetadataSource,
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
   OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
@@ -149,12 +150,14 @@ export const core = {
   browseDirs: (path?: string) => call<BrowseDirsResult>("browse_dirs", path ? { path } : {}),
   cancel: (id: number) => call<{ cancelled: boolean }>("cancel", { id }),
 
-  rootAdd: (path: string, label?: string) =>
-    call<Root>("catalog_root_add", { path, label }),
+  rootAdd: (path: string, label?: string, kind?: LibraryKind) =>
+    call<Root>("catalog_root_add", { path, label, ...(kind ? { kind } : {}) }),
   rootList: () => call<{ roots: Root[] }>("catalog_root_list"),
   rootRemove: (root_id: number) => call<{ removed: number }>("catalog_root_remove", { root_id }),
   rootSetEnabled: (root_id: number, enabled: boolean) =>
     call<Root>("catalog_root_set_enabled", { root_id, enabled }),
+  rootSetKind: (root_id: number, kind: LibraryKind) =>
+    call<Root>("catalog_root_set_kind", { root_id, kind }),
   scan: (params: { root_id?: number } = {}, onProgress?: Progress, onRequest?: RequestId) =>
     call<ScanReport>("catalog_scan", params, onProgress, onRequest),
   query: (params: Record<string, unknown>) => call<CatalogPage>("catalog_query", params),
@@ -165,11 +168,17 @@ export const core = {
   libraryFolders: (params: Record<string, unknown>) =>
     call<LibraryFolders>("library_folders", params),
   libraryHighlights: (limit = 12) => call<LibraryHighlights>("library_highlights", { limit }),
+  fieldRegistry: (libraryKind: LibraryKind) => call<FieldRegistry>("field_registry", { library_kind: libraryKind }),
+  albumDetail: (artist: string, album: string, params: Record<string, unknown> = {}) =>
+    call<AlbumDetail>("album_detail", { artist, album, ...params }),
   metadataSources: () => call<{ items: MetadataSource[] }>("metadata_sources", {}),
   metadataAlbum: (artist: string, album: string, options: { barcode?: string; refresh?: boolean; onProgress?: Progress } = {}) =>
     call<AlbumMetadata>("metadata_album", { artist, album, ...(options.barcode ? { barcode: options.barcode } : {}),
       refresh: options.refresh ?? false }, options.onProgress),
-  stats: () => call<CatalogStats>("catalog_stats"),
+  metadataArtist: (artist: string, options: { refresh?: boolean; onProgress?: Progress } = {}) =>
+    call<ArtistMetadata>("metadata_artist", { artist, refresh: options.refresh ?? false }, options.onProgress),
+  stats: (libraryKind?: LibraryKind) =>
+    call<CatalogStats>("catalog_stats", libraryKind ? { library_kind: libraryKind } : {}),
   trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean; clear_liked?: boolean }) =>
     call<Record<string, unknown>>("track_feedback", { path, ...signals }),
 
@@ -214,8 +223,12 @@ export const core = {
     call<{ file: string; count: number }>("save_playlist", { path, name, tracks, folder, overwrite }),
 
   tags: (path: string) => call<TagRow[]>("tags", { path }),
+  tagsRead: (path: string, tracks: string[]) => call<TagRow[]>("tags_read", { path, tracks }),
+  editsPreview: (path: string, changes: Record<string, Record<string, string | string[]>>) =>
+    call<{ items: Array<{ path: string; current: Record<string, string>; planned: Record<string, string[]>; error: string | null }>; total: number }>(
+      "edits_preview", { path, changes }),
   applyEdits: (
-    path: string, changes: Record<string, Record<string, string>>,
+    path: string, changes: Record<string, Record<string, string | string[]>>,
     cover: CoverSource | null, embed: boolean, folder: boolean, options: CoverResizeOptions = {},
   ) => call<EditResult>("apply_edits", { path, changes, embed, folder, ...(cover ?? {}), ...options }),
   bulkResizeCovers: (path: string, tracks: string[], max_side = 128) =>

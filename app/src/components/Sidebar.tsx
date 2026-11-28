@@ -1,17 +1,15 @@
 import clsx from "clsx";
 import {
-  Activity, AudioLines, Disc3, Heart, LibraryBig, ListMusic, Music2,
-  PanelLeftClose, PanelLeftOpen, Settings, Sparkles, WandSparkles,
+  Activity, Disc3, Heart, Layers3, LibraryBig, ListMusic, Music2,
+  PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStore } from "../lib/store";
-
-export type PageId = "library" | "tags" | "lyrics" | "playlists" | "hygiene" | "settings" | "about";
+import type { PageId } from "../lib/types";
 
 const NAV: { id: PageId; label: string; icon: typeof LibraryBig }[] = [
   { id: "library", label: "Library", icon: LibraryBig },
-  { id: "tags", label: "Tags", icon: WandSparkles },
-  { id: "lyrics", label: "Lyrics", icon: AudioLines },
+  { id: "batch", label: "Batch Desk", icon: Layers3 },
   { id: "playlists", label: "Playlists", icon: ListMusic },
   { id: "hygiene", label: "Hygiene", icon: Sparkles },
   { id: "settings", label: "Settings", icon: Settings },
@@ -30,10 +28,11 @@ export function Sidebar({ page, onPage }: { page: PageId; onPage: (page: PageId)
   }, []);
 
   return (
-    <aside className={clsx("glass flex shrink-0 flex-col gap-4 p-3 transition-all", collapsed ? "w-[72px]" : "w-[218px]")}>
-      <div className="flex items-center gap-2 px-1">
-        <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent-hi to-accent text-white shadow-lg">
-          <Music2 className="size-5" />
+    <aside className={clsx("glass flex shrink-0 flex-col gap-4 transition-all", collapsed ? "w-[54px] p-2" : "w-[218px] p-3")}>
+      <div className={clsx("flex items-center gap-2", collapsed ? "justify-center" : "px-1")}>
+        <div className={clsx("grid shrink-0 place-items-center rounded-xl bg-gradient-to-br from-accent-hi to-accent text-white shadow-lg",
+          collapsed ? "size-9" : "size-10")}>
+          <Music2 className={collapsed ? "size-[18px]" : "size-5"} />
         </div>
         {!collapsed && (
           <div className="min-w-0">

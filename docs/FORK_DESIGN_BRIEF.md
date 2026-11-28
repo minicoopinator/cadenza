@@ -1,6 +1,6 @@
 # Fork Design Brief v0.1
 
-**Status:** frozen; implementation in progress (Phase 3)
+**Status:** frozen; Phase 3 — artist profiles, curation and Music Map (execution order in §20)
 **Date:** 2026-11-28
 **Scope:** fork DAPSync / Cadenza into a professional local music tagger, catalog, knowledge graph, playlist engine, and player.
 **Rule:** this document was reviewed and frozen before implementation began. Name, repository,
@@ -501,6 +501,16 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
   Cover Art Archive lookup with source/license chips, explicit cover embedding, a real LRCLIB synced
   lyric preview, and explicit lyric saving. No console errors were recorded. Grouped queries are
   server-side paged, so the UI receives only the current page of groups.
+- **Full-field registry / library kinds** (2026-11-28): `cadenza/fields.py` became the single source
+  of truth for ~70 fields, native format aliases, multi/numeric flags, write safety and per-kind
+  visibility. Scanner, writer, CLI, MCP and Inspector all consume it. Regression tests cover ID3
+  TXXX/native frames, Vorbis and MP4 `trkn`/`disk` pairs, freeform atoms, `tag_values` storage and
+  the `field_registry` / `tags_read` / `album_detail` / `edits_preview` RPCs.
+- **Real-library UI testing** (2026-11-28): the catalog root is the user's music drive at
+  `/run/media/mat/500GB/Albums` (47,069 MP3 files, ~335 GB) rather than generated mock files. The
+  Library workspace uses a single left column (app navigation only) at every width: roots, view
+  tabs and quick filters live in the workspace toolbar, so the desktop app and the narrower
+  OpenCode browser render the same layout.
 
 ---
 
@@ -508,7 +518,11 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
 
 ### Field registry
 
-Replace the fixed `TAG_FIELDS` list with a canonical field registry:
+The fixed `TAG_FIELDS` list has been replaced by the canonical registry in `cadenza/fields.py`.
+It groups fields into Identity, People, Album & release, Numbers & dates, Identifiers, Credits,
+Content, Spoken word, Technical and ReplayGain, marks multi-value/numeric/read-only fields, and
+declares which library kinds (`music` / `audiobook`) each field belongs to. The original design
+categories remain the checklist for coverage:
 
 ```text
 Core
@@ -551,6 +565,12 @@ One canonical field maps to per-format storage:
 - MP4: `©nam`, `©ART`, `aART`, `©alb`, `©gen`, `©day`, `trkn`, `disk`, `©wrt`, `mvnm`, `mvin`, `volm`, `cprt`, custom atoms where supported.
 - Vorbis/FLAC/Ogg: `TITLE`, `ARTIST`, `ALBUMARTIST`, `ALBUM`, `GENRE`, `DATE`, `TRACKNUMBER`, `COMPOSER`, `MUSICBRAINZ_*`, etc.
 - APEv2 and ASF adapters retained for compatibility.
+- Aliases are generated from the registry, so reads, writes and UI labels cannot drift. Pair fields
+  (`tracknumber`/`tracktotal`, `discnumber`/`disctotal`) use MP4 tuples and ID3 `TRCK`/`TPOS`
+  `number/total` frames; ID3v2.4 multi-values are null-separated within one frame. `year` is derived
+  from `date`, `playcount` is catalog-only, and `lyrics` is edited only by the dedicated lyrics
+  engine so generic bulk clears cannot erase embedded or sidecar lyrics. Music libraries hide spoken
+  word/podcast fields; audiobook libraries hide music-only analytics.
 
 ### Multi-value fields
 
@@ -691,8 +711,8 @@ Every generated queued item may carry a reason:
 ┌──────────────────────────────────────────────────────────┐
 │ Title / global search / command palette / sync status    │
 ├────────┬─────────────────────────────────┬───────────────┤
-│ Nav    │ Main workspace                  │ Inspector     │
-│ rail   │ table/grid/editor/graph/profile │ context panel │
+│ Nav    │ Main workspace + its own toolbar│ Inspector     │
+│ sidebar│ table/grid/editor/graph/profile │ context panel │
 │        │                                 │               │
 ├────────┴─────────────────────────────────┴───────────────┤
 │ Player bar: art | track | transport | seek | queue | lyrics│
@@ -701,18 +721,27 @@ Every generated queued item may carry a reason:
 
 ### Sidebar pages
 
-1. Library
-2. Tag Editor
-3. Bulk Tools
-4. Hygiene
-5. Artists
-6. Albums
-7. Playlists
-8. Music Map
-9. Discover
-10. Activity
-11. Settings
-12. About
+The implemented shell keeps navigation short and puts tools where the selection is:
+
+1. **Library** — one workspace with Tracks, Folders, Artists, Albums and Discover, plus a persistent
+   work set and a resizable, dockable/detachable Inspector with Details, Album, Artist, Tags, Art,
+   Lyrics and Taste. The Album pane applies shared album values to all tracks and steps through
+   individual tracks; the Artist pane fetches and caches identity/bio/discography facts on request.
+   The library kind toggle (music/audiobook) scopes views, stats and editable fields. Roots, views
+   and quick filters live in the workspace toolbar at every width; the only left column is the 54px
+   collapsed (218px expanded) navigation sidebar.
+2. **Batch Desk** — Scope → Job → Preview → Run → Review, grouped by root and library kind. Scope
+   stats, missing-field insights, quick jobs and a clickable scope-track list fill the workspace;
+   every job uses registry fields, the per-file diff is shown before any write, and runs use
+   backup/undo.
+3. **Playlists** — queue building and `.m3u8` export.
+4. **Hygiene** — filesystem cleanup and pristine tag-frame cleanup.
+5. Settings
+6. About
+
+The longer-term surfaces below remain part of the roadmap: dedicated Artist/Album/Track profile
+pages, Music Map, Genius-style curation, and Activity as a first-class page (Activity is currently a
+global drawer).
 
 ### Menu tree
 
@@ -1473,203 +1502,205 @@ llm_cache_clear
 
 ## 20. Roadmap
 
-### M0 — Freeze the design
+Milestone IDs stay stable because they are used in tags and release notes. The sequence below is the
+current execution order, revised after the 2026-11-28 UI review: the shipped foundation remains
+first, then **artist/album profiles**, **Genius-style playlists**, **Music Map / Six Degrees**, the
+MCP client, and hardening. Raw/custom frames and filename rename move behind those three discovery
+features.
 
-Deliverables:
+| Order | Milestone | State |
+| --- | --- | --- |
+| 1 | M0 — Freeze the design | done |
+| 2 | M1 — Catalog foundation | done |
+| 3 | M2 — Full tag editor + safety | core done |
+| 4 | M3 — Hygiene | core done |
+| 5 | M4 — Player + taste | done |
+| 6 | M8 — Local MCP server | done |
+| 7 | M5 — Artist/album/track profiles + provenance | **next** |
+| 8 | M7 — Genius-style curation | queued |
+| 9 | M6 — Knowledge graph + Music Map | queued |
+| 10 | M9 — MCP client + agent workflows | queued |
+| 11 | M10 — Hardening and release | queued |
+| 12 | M11 — Technical backlog | queued |
 
-- Approve this brief.
-- Choose product name.
-- Choose repository/fork location.
-- Confirm GPL/open-source decision.
-- Confirm audio backend spike owners.
-- Confirm initial data sources.
+### M0 — Freeze the design (done)
 
-Acceptance: no implementation until M0 decisions are recorded.
+Deliverables: product name, fork location, GPL decision, audio-backend spike and initial data
+sources recorded in this brief.
+
+Acceptance: no implementation before decisions were recorded.
 
 ---
 
-### M1 — Catalog foundation
+### M1 — Catalog foundation (done)
 
 Deliverables:
 
 - Remove/sideline firmware-only code from fork.
 - Create `catalog.sqlite3` schema.
-- Implement root management.
-- Implement incremental scan.
-- Implement FTS search and paginated query RPC.
-- Library table UI with virtualized rows.
-- Synthetic 100k-track benchmark harness.
+- Implement root management, incremental scan, FTS search and paginated query RPC.
+- Virtualized library table with grouped Artists/Albums/Folders views.
 
 Acceptance:
 
-- Adding 20 files to a 60k library only parses 20 files.
-- Query returns quickly and UI remains responsive.
-- No firmware `.echo` code paths remain in active runtime.
+- Changed files are parsed once; unchanged files are reused; missing files are marked, not deleted.
+- Query stays responsive during large scans and no firmware `.echo` paths remain in the runtime.
+
+**Status (2026-11-28):** landed with the real 47,069-file `/run/media/mat/500GB/Albums` library as
+the UI fixture. The synthetic 100k-track benchmark harness is deferred to M11.
 
 ---
 
-### M2 — Full tag editor + safety
+### M2 — Full tag editor + safety (core done)
 
 Deliverables:
 
 - Field registry and format adapters.
-- Multi-value UI.
-- Raw frame view.
-- Full safe apply/backup/undo.
-- Bulk operations.
+- Multi-value UI and raw frame view.
+- Safe apply/backup/undo and bulk operations.
 
 Acceptance:
 
-- Full standard fields readable/writable across ID3/MP4/FLAC/Ogg.
-- Every batch has one undo.
-- Tests verify audio/tag integrity after writes.
+- Full standard fields readable/writable across ID3/MP4/FLAC/Ogg/ASF.
+- Every batch has one undo; tests verify audio/tag integrity after writes.
+
+**Status (2026-11-28):** core landed. The shared registry covers ~70 canonical fields with
+music/audiobook visibility, multi-value UI and per-file verified writes are tested, and the Batch
+Desk previews bulk jobs. Arbitrary raw/custom-frame editing and rename/parse-from-filename are in
+M11.
 
 ---
 
-### M3 — Hygiene
+### M3 — Hygiene (core done)
 
 Deliverables:
 
-- Hygiene rule engine.
-- Diff preview UI.
-- Custom regex rules.
-- Garbage score/filter.
+- Hygiene rule engine and diff preview UI.
+- Custom regex rules and garbage score/filter.
 - Apply/undo integration.
 
 Acceptance:
 
 - URL/downloader junk can be removed from comments/artist/title.
-- No field changes without visible diff.
-- Hygiene batch is reversible.
+- No field changes without a visible diff; hygiene batches are reversible.
+
+**Status (2026-11-28):** file/tag cleanup and pristine-frame preview with undo are landed and wired
+into Activity. Custom regex rules and the garbage score are in M11.
 
 ---
 
-### M4 — Player + taste
+### M4 — Player + taste (done)
 
-Deliverables:
+Deliverables: bottom player bar, queue, playback stats, favorites/ratings, M3U8 export and a system
+player fallback.
 
-- Bottom player bar.
-- Queue.
-- Playback stats.
-- Favorite/rating/shortcuts.
-- M3U8 export.
-- System player fallback.
+Acceptance: a queue plays with stats updating, playback never writes tags automatically, and queues
+can be saved/exported.
 
-Acceptance:
-
-- User can play a queue and see stats update.
-- Playback never writes tags automatically.
-- Queue can be saved/exported.
+**Status (2026-11-28):** landed with HTML audio plus optional native mpv, dual decks, media keys,
+output-device selection, read-only ReplayGain and Phase 2 playback extras.
 
 ---
 
-### M5 — Artist/album/track profiles + provenance
+### M8 — Local MCP server (done)
+
+Deliverables: Python MCP stdio server, read-only tools, approval flow for writes, audit log and host
+setup docs.
+
+Acceptance: read-only tools work from OpenCode, write tools require local app approval, and no raw
+filesystem/SQL tools are exposed by default.
+
+**Status (2026-11-28):** landed. Host identity is logged for audit only and never used for
+authorization; approved writes go through the same backup/undo path as UI writes.
+
+---
+
+### M5 — Artist/album/track profiles + provenance (next)
 
 Deliverables:
 
-- Metadata cache tables.
-- MusicBrainz/Wikidata/Wikipedia/Cover Art Archive/LRCLIB adapters.
-- Source chips and attribution.
-- Artist/album/track pages.
-- Tag correction suggestions from aliases/canonical data.
+- Standalone artist, album and track profile pages reachable from grouped cards and the Inspector.
+- MusicBrainz identity/discography, Wikipedia bio, Wikidata links and Wikimedia Commons/Cover Art
+  Archive images, all cached with source/fetched/license metadata.
+- Local notes, library-only "missing releases", related artists and top-track lists.
+- Grey-listed tag-correction suggestions from aliases/canonical facts, always previewed.
+- Full attribution UI on artist and album pages.
 
 Acceptance:
 
 - Every external fact has source/fetched/license metadata.
 - Profiles work from cache offline.
-- No web lyrics copied into tags automatically.
+- No web lyrics or external facts are copied into tags automatically.
+
+**Status (2026-11-28):** Inspector Artist/Album panels and cached MusicBrainz/Wikipedia/Wikidata
+artist facts with provenance are in place; standalone pages, correction suggestions and full
+attribution remain open. This is the next milestone.
 
 ---
 
-### M6 — Knowledge graph + Music Map
+### M7 — Genius-style curation (queued)
 
 Deliverables:
 
-- Graph tables.
-- Local graph edges.
-- External influence/collaboration edges.
-- React Flow canvas.
-- Six-degrees path finder.
-- Play path action.
+- Two-seed playlist builder with deterministic scoring and MMR selection.
+- Familiarity/adventure/hotness sliders plus hard constraints (max per artist, year range,
+  exclude live/covers, library-only).
+- Explanation chips, pin/swap/regenerate, editable draft, save/export/play.
+- Other modes: artist radio, deep cuts, forgotten favorites, genre bridge, era map, "less like
+  this".
+- Optional local/LLM natural-language constraint parser: it emits constraints and names only,
+  never file IDs or final order.
 
-Acceptance:
-
-- Paths include evidence and source.
-- User can hide/add edges.
-- Path can become a playlist draft.
+Acceptance: hard constraints hold without an LLM; the LLM never writes tags or invents tracks; the
+playlist is editable before save/play.
 
 ---
 
-### M7 — Genius-style curation
+### M6 — Knowledge graph + Music Map (queued)
 
 Deliverables:
 
-- Two-seed playlist builder.
-- Deterministic scoring engine.
-- Explanation chips.
-- Pin/swap/regenerate.
-- Natural-language constraint parser via optional LLM.
+- Graph tables and local edges (performed_by, contains_track, playlist_cooccurrence,
+  library_neighbor, user_linked) plus MusicBrainz/Wikidata relationship and influence edges.
+- React Flow canvas with expand/pin/hide/manual-link actions and per-edge source chips.
+- BFS degree count and weighted best-path search: "only my library", "known graph", "mixed".
+- Six-degrees view with multiple paths, reason chips, explain relationship, play path and save path
+  as playlist.
 
-Acceptance:
-
-- LLM produces constraints, not local track IDs.
-- Hard constraints are enforced without LLM.
-- Playlist is editable before save/play.
+Acceptance: every path/edge shows evidence and source; hidden edges stay hidden; a path can become
+an editable playlist draft.
 
 ---
 
-### M8 — MCP server
+### M9 — MCP client + agent workflows (queued)
 
-Deliverables:
+Deliverables: configure external MCP servers, tool allow/deny lists, OAuth/env secret handling, and
+agent workflows for aliases, profiles and playlists.
 
-- Python MCP stdio server.
-- Read-only tool set.
-- Approval flow for write tools.
-- Audit log.
-- OpenCode/Claude/Hermes docs.
-
-Acceptance:
-
-- OpenCode can list and call read-only tools.
-- Write tools require app approval.
-- No raw filesystem/SQL tools exposed by default.
+Acceptance: disabling a server removes its tools immediately; config exports never contain secrets;
+all agent writes are audited and undoable.
 
 ---
 
-### M9 — MCP client + agent workflows
+### M10 — Hardening and release (queued)
 
-Deliverables:
+Deliverables: Windows/macOS/Linux CI, large-library regression suite, license/attribution docs,
+installer smoke tests and a performance report.
 
-- Configure external MCP servers.
-- Tool allow/deny lists.
-- OAuth/env secret handling.
-- Agent workflows for aliases, profiles, playlists.
-
-Acceptance:
-
-- Disabling a server removes its tools immediately.
-- Secrets are not written into config exports.
-- All agent writes are audited and undoable.
+Acceptance: all tests pass, large-library benchmarks are documented, and there are no known unsafe
+writes or uncited external facts.
 
 ---
 
-### M10 — Hardening and release
+### M11 — Technical backlog (queued)
 
-Deliverables:
-
-- Windows/macOS/Linux CI.
-- Large-library regression suite.
-- Docs and license/attribution page.
-- Installer smoke tests.
-- Performance report.
-
-Acceptance:
-
-- All tests pass.
-- Benchmarks documented.
-- No known unsafe writes or uncited external facts.
-
----
+- Raw/custom `TXXX`/`WXXX`/freeframe editing and filename rename/parse-from-filename.
+- Custom regex hygiene rules and garbage scoring.
+- Synthetic 100k-track benchmark harness.
+- Freeze the chart/hotness source policy (open decision 6).
+- Portable catalog backup/restore format (open decision 9).
+- Full attribution UX and artist-page image credits (open decision 10).
+- Optional Last.fm/Discogs/AcoustID adapters; audio analysis stays off by default.
 
 ## 21. Testing strategy
 

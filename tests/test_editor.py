@@ -1,14 +1,26 @@
 import io
+import shutil
+import subprocess
 
 import pytest
 from PIL import Image
 from mutagen.id3 import ID3
+from mutagen.mp4 import MP4
 
 from cadenza import editor
 
 
 def relative(library):
     return next(p.relative_to(library).as_posix() for p in library.rglob("*.mp3"))
+
+
+def audio_template(directory, suffix):
+    codec = {"mp3": "libmp3lame", "flac": "flac", "m4a": "aac"}[suffix]
+    target = directory / f"template.{suffix}"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=1", "-c:a", codec, str(target)],
+                   check=True, capture_output=True)
+    return target
 
 
 def test_edit_backup_verify_and_undo(monkeypatch, tmp_path, library):
@@ -97,3 +109,58 @@ def test_id3_tags_are_real_after_edit(monkeypatch, tmp_path, library):
     track = relative(library)
     editor.apply(library, {track: {"title": "Verified"}})
     assert str(ID3(library / track)["TIT2"]) == "Verified"
+
+
+def test_id3_full_registry_writes_native_frames_and_txxx(monkeypatch, tmp_path, library):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    track = relative(library)
+    result = editor.apply(library, {track: {
+        "genre": ["Rock", "Jazz"],
+        "mb_release_id": "release-123",
+        "discsubtitle": ["Part one", "Part two"],
+        "tracknumber": "3/12",
+    }})
+    assert result.changed == [track]
+    tags = ID3(library / track)
+    assert [str(value) for value in tags["TCON"].text] == ["Rock", "Jazz"]
+    assert str(tags["TXXX:MusicBrainz Album Id"].text[0]) == "release-123"
+    assert [str(value) for value in tags["TXXX:DISCSUBTITLE"].text] == ["Part one", "Part two"]
+    assert str(tags["TRCK"].text[0]) == "3/12"
+    found = editor.read_tags(library, track)
+    assert found["genre"] == "Rock"
+    assert found["mb_release_id"] == "release-123"
+    assert found["tracknumber"] == "3"
+    assert found["tracktotal"] == "12"
+
+
+@pytest.mark.parametrize("suffix,edits,check", [
+    ("flac",
+     {"genre": ["Rock", "Indie"], "label": ["Label A", "Label B"],
+      "mb_release_id": "release-456", "replaygain_track_gain": "-6.5 dB"},
+     lambda audio: (list(audio["GENRE"]) == ["Rock", "Indie"] and
+                    list(audio["LABEL"]) == ["Label A", "Label B"] and
+                    list(audio["MUSICBRAINZ_ALBUMID"]) == ["release-456"] and
+                    list(audio["REPLAYGAIN_TRACK_GAIN"]) == ["-6.5 dB"])),
+    ("m4a",
+     {"genre": ["Rock", "Indie"], "tracknumber": "3/12",
+      "mb_release_id": "release-789", "narrator": ["Reader A", "Reader B"]},
+     lambda audio: (list(audio["\xa9gen"]) == ["Rock", "Indie"] and
+                    audio["trkn"] == [(3, 12)] and
+                    bytes(audio["----:com.apple.iTunes:MusicBrainz Album Id"][0]) == b"release-789" and
+                    [bytes(value) for value in audio["----:com.apple.iTunes:NARRATOR"]] ==
+                    [b"Reader A", b"Reader B"])),
+])
+def test_registry_writes_vorbis_and_mp4_fields(monkeypatch, tmp_path, suffix, edits, check):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    root = tmp_path / "root"
+    root.mkdir()
+    shutil.copy2(audio_template(tmp_path, suffix), root / f"song.{suffix}")
+    relative_path = f"song.{suffix}"
+    result = editor.apply(root, {relative_path: edits})
+    assert result.changed == [relative_path], result.skipped
+    audio = MP4(root / relative_path) if suffix == "m4a" else __import__(
+        "mutagen.flac", fromlist=["FLAC"]).FLAC(root / relative_path)
+    assert check(audio)
+    found = editor.read_tags(root, relative_path)
+    assert found["mb_release_id"].startswith("release-")
+    assert found["genre"] == "Rock"

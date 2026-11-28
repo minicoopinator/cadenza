@@ -15,8 +15,8 @@ def cmd_serve(args):
 
 
 def cmd_root_add(args):
-    root = _catalog(args).add_root(args.path, args.label)
-    print(f"Added root {root['id']}: {root['path']}")
+    root = _catalog(args).add_root(args.path, args.label, args.kind)
+    print(f"Added {root['kind']} root {root['id']}: {root['path']}")
     return 0
 
 
@@ -27,7 +27,7 @@ def cmd_root_list(args):
         return 0
     for root in roots:
         state = "enabled" if root["enabled"] else "disabled"
-        print(f"{root['id']:>3}  {root['path']}  [{state}]  "
+        print(f"{root['id']:>3}  {root['path']}  [{state}, {root['kind']}]  "
               f"{root['tracks']} tracks, {root['albums']} albums")
     return 0
 
@@ -35,6 +35,12 @@ def cmd_root_list(args):
 def cmd_root_remove(args):
     _catalog(args).remove_root(args.root_id)
     print(f"Removed root {args.root_id}")
+    return 0
+
+
+def cmd_root_set_kind(args):
+    root = _catalog(args).set_root_kind(args.root_id, args.kind)
+    print(f"Root {root['id']} is now a {root['kind']} library")
     return 0
 
 
@@ -151,12 +157,17 @@ def parser():
     s = root.add_parser("add", help="add a library folder")
     s.add_argument("path")
     s.add_argument("--label", default="")
+    s.add_argument("--kind", choices=("music", "audiobook"), default="music")
     s.set_defaults(func=cmd_root_add)
     s = root.add_parser("list", help="list library folders")
     s.set_defaults(func=cmd_root_list)
     s = root.add_parser("remove", help="stop tracking a library folder")
     s.add_argument("root_id", type=int)
     s.set_defaults(func=cmd_root_remove)
+    s = root.add_parser("kind", help="change a folder's library type")
+    s.add_argument("root_id", type=int)
+    s.add_argument("kind", choices=("music", "audiobook"))
+    s.set_defaults(func=cmd_root_set_kind)
 
     s = sub.add_parser("scan", help="incrementally index configured roots")
     s.add_argument("--root-id", type=int)

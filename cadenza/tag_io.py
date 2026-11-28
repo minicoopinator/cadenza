@@ -22,16 +22,11 @@ AUDIO_SUFFIXES = {
 PLAYLIST_SUFFIXES = {".m3u", ".m3u8"}
 
 # Canonical names used throughout Cadenza.  Aliases are mapped per tag format below.
-CANONICAL_FIELDS = (
-    "title", "artist", "albumartist", "album", "genre", "date", "year",
-    "tracknumber", "tracktotal", "discnumber", "disctotal", "composer",
-    "conductor", "lyricist", "producer", "remixer", "copyright", "publisher",
-    "label", "comment", "description", "lyrics", "bpm", "key", "mood",
-    "language", "isrc", "barcode", "catalognumber", "compilation",
-    "albumsort", "artistsort", "albumartistsort", "titlesort", "originalartist",
-    "originaldate", "narrator", "series", "series_part", "volume", "rating",
-)
-SEARCH_FIELDS = ("title", "artist", "albumartist", "album", "genre")
+from . import fields as _fields  # noqa: E402  (kept here beside the maps it builds)
+
+CANONICAL_FIELDS = tuple(_fields.FIELDS)
+SEARCH_FIELDS = ("title", "artist", "albumartist", "album", "genre", "composer",
+                 "label", "isrc", "barcode", "narrator", "series")
 
 _LEADING_ARTICLE = re.compile(r"^the\s+(?=\S)")
 _DISC_TRACK_PREFIX = re.compile(r"^(\d+)-(\d+)\s*-\s*")
@@ -41,90 +36,70 @@ _LEADING_YEAR = re.compile(r"\s*(\d{4})")
 _SLASH = re.compile(r"^(\d+)\s*/\s*(\d+)$")
 
 # ID3 frame -> canonical field.  TXXX descriptions are handled separately.
-ID3_FRAMES = {
-    "TIT2": "title", "TPE1": "artist", "TPE2": "albumartist", "TALB": "album",
-    "TCON": "genre", "TDRC": "date", "TDAT": "date", "TYER": "year",
-    "TRCK": "tracknumber", "TPOS": "discnumber", "TCOM": "composer",
-    "TPE3": "conductor", "TEXT": "lyricist", "TPUB": "publisher",
-    "TCOP": "copyright", "TOPE": "originalartist", "TSOP": "artistsort",
-    "TSOA": "albumsort", "TSOT": "titlesort", "TSO2": "albumartistsort",
-    "TBPM": "bpm", "TKEY": "key", "TMOO": "mood", "TLAN": "language",
-    "COMM": "comment", "USLT": "lyrics", "TDOR": "originaldate",
-    "MVNM": "series", "MVIN": "series_part", "TPRO": "volume",
-}
-ID3_TXXX = {
-    "album artist": "albumartist", "albumartist": "albumartist", "compilation": "compilation",
-    "disc total": "disctotal", "disctotal": "disctotal", "track total": "tracktotal",
-    "tracktotal": "tracktotal", "barcode": "barcode", "catalog number": "catalognumber",
-    "catalognumber": "catalognumber", "isrc": "isrc", "label": "label",
+ID3_FRAMES = {frame: name for name, frame in _fields.ID3_FRAMES.items()}
+ID3_FRAMES.update({
+    "TDAT": "date", "TYER": "year", "TORY": "originaldate", "TIT3": "subtitle",
+    "TIT1": "grouping", "TCMP": "compilation", "TSRC": "isrc", "TENC": "encodedby",
+    "TSSE": "encodersettings", "TPRO": "volume", "IPLS": "performer",
+    "TMCL": "performer", "TIPL": "producer", "USLT": "lyrics", "COMM": "comment",
+})
+ID3_TXXX = {name.lower(): name for name in _fields.FIELDS
+            if name not in _fields.ID3_FRAMES}
+for _field, _name in _fields.ID3_TXXX_OVERRIDES.items():
+    ID3_TXXX[_name.strip().lower()] = _field
+for _field, _key in _fields.VORBIS_KEYS.items():
+    ID3_TXXX.setdefault(_key.strip().lower(), _field)
+ID3_TXXX.update({
+    "album artist": "albumartist", "albumartist": "albumartist",
+    "compilation": "compilation", "disc total": "disctotal", "disctotal": "disctotal",
+    "track total": "tracktotal", "tracktotal": "tracktotal",
+    "catalog number": "catalognumber", "catalognumber": "catalognumber",
     "narrator": "narrator", "composer": "composer", "series": "series",
     "movementname": "series", "mvnm": "series", "series-part": "series_part",
     "seriespart": "series_part", "mvin": "series_part", "volume": "volume",
     "lyrics": "lyrics", "rating": "rating", "mood": "mood", "key": "key",
-    "replaygain_track_gain": "replaygain_track_gain",
-    "replaygain_album_gain": "replaygain_album_gain",
-    "replaygain_track_peak": "replaygain_track_peak",
-    "replaygain_album_peak": "replaygain_album_peak",
-}
+    "album": "album", "artist": "artist", "title": "title", "genre": "genre",
+    "date": "date", "year": "year", "label": "label", "isrc": "isrc", "barcode": "barcode",
+})
 
-# MP4 atom -> canonical field.
-MP4_ATOMS = {
-    "\xa9nam": "title", "\xa9ART": "artist", "aART": "albumartist",
-    "\xa9alb": "album", "\xa9gen": "genre", "\xa9day": "date",
-    "trkn": "tracknumber", "disk": "discnumber", "\xa9wrt": "composer",
-    "\xa9too": "encoder", "cprt": "copyright", "\xa9lyr": "lyrics",
-    "\xa9cmt": "comment", "\xa9grp": "grouping", "\xa9wrk": "work",
-    "\xa9mvn": "movementname", "mvnm": "series", "mvin": "series_part",
-    "volm": "volume", "tmpo": "bpm", "key": "key", "mood": "mood",
-    "sortn": "titlesort", "soar": "artistsort", "soaa": "albumsort",
-    "soal": "albumartistsort", "rtng": "rating", "cpil": "compilation",
-}
-
-# iTunes-style freeform atoms carry ReplayGain in MP4 files.
-MP4_FREEFORM = {
-    "----:com.apple.itunes:rating": "rating",
-    "----:com.apple.itunes:replaygain_track_gain": "replaygain_track_gain",
-    "----:com.apple.itunes:replaygain_album_gain": "replaygain_album_gain",
-    "----:com.apple.itunes:replaygain_track_peak": "replaygain_track_peak",
-    "----:com.apple.itunes:replaygain_album_peak": "replaygain_album_peak",
-}
+# MP4 atom -> canonical field.  Freeform atoms are normalised separately below.
+MP4_ATOMS = {}
+for _field, _atom in _fields.MP4_ATOMS.items():
+    MP4_ATOMS.setdefault(_atom, _field)
+MP4_ATOMS.update({
+    "\xa9too": "encodedby", "rtng": "rating", "key": "key", "mood": "mood",
+    "mvnm": "series", "mvin": "series_part", "keyw": "podcastkeywords",
+})
+MP4_FREEFORM = {}
+for _field, _name in _fields.MP4_FREEFORM_NAMES.items():
+    MP4_FREEFORM[f"----:com.apple.itunes:{_name.strip().lower()}"] = _field
+for _field, _key in _fields.VORBIS_KEYS.items():
+    MP4_FREEFORM.setdefault(f"----:com.apple.itunes:{_key.strip().lower()}", _field)
 
 # Vorbis comment / APE field names are already lowercase-ish.
-GENERIC_ALIASES = {
+GENERIC_ALIASES = {key.lower(): field for field, key in _fields.VORBIS_KEYS.items()}
+GENERIC_ALIASES.update({
     "album artist": "albumartist", "album_artist": "albumartist",
-    "albumartist": "albumartist", "artist": "artist", "title": "title",
-    "album": "album", "genre": "genre", "date": "date", "year": "year",
-    "track": "tracknumber", "tracknumber": "tracknumber", "tracknumber/totaltracks": "tracknumber",
-    "tracktotal": "tracktotal", "totaltracks": "tracktotal", "disc": "discnumber",
-    "discnumber": "discnumber", "discnumber/totaldiscs": "discnumber",
-    "disctotal": "disctotal", "totaldiscs": "disctotal", "composer": "composer",
-    "conductor": "conductor", "lyricist": "lyricist", "producer": "producer",
-    "remixer": "remixer", "copyright": "copyright", "publisher": "publisher",
-    "label": "label", "comment": "comment", "description": "description",
-    "lyrics": "lyrics", "unsyncedlyrics": "lyrics", "bpm": "bpm", "key": "key",
-    "mood": "mood", "language": "language", "isrc": "isrc", "barcode": "barcode",
-    "catalognumber": "catalognumber", "catalog number": "catalognumber",
-    "compilation": "compilation", "albumsort": "albumsort", "artistsort": "artistsort",
-    "albumartistsort": "albumartistsort", "titlesort": "titlesort",
-    "originalartist": "originalartist", "originaldate": "originaldate",
-    "narrator": "narrator", "series": "series", "movementname": "series",
-    "mvnm": "series", "series-part": "series_part", "seriespart": "series_part",
-    "mvin": "series_part", "volume": "volume", "rating": "rating",
-    "replaygain_track_gain": "replaygain_track_gain",
-    "replaygain_album_gain": "replaygain_album_gain",
-    "replaygain_track_peak": "replaygain_track_peak",
-    "replaygain_album_peak": "replaygain_album_peak",
-}
+    "track": "tracknumber", "tracknumber/totaltracks": "tracknumber",
+    "totaltracks": "tracktotal", "disc": "discnumber",
+    "discnumber/totaldiscs": "discnumber", "totaldiscs": "disctotal",
+    "unsyncedlyrics": "lyrics", "unsynced lyrics": "lyrics",
+    "catalog number": "catalognumber", "encoded by": "encodedby",
+    "encoder settings": "encodersettings", "musicbrainz_trackid": "mb_recording_id",
+    "movementname": "series", "mvnm": "series", "series-part": "series_part",
+    "seriespart": "series_part", "mvin": "series_part", "movement": "series_part",
+    "movementtotal": "movementtotal", "replaygain_reference_loudness":
+    "replaygain_reference_loudness",
+})
 
 # ASF uses human-readable attribute names.
-ASF_ALIASES = {
-    "title": "title", "author": "artist", "wm/albumartist": "albumartist",
-    "wm/albumtitle": "album", "wm/genre": "genre", "wm/year": "date",
-    "wm/tracknumber": "tracknumber", "wm/partofset": "discnumber",
-    "wm/composer": "composer", "wm/lyrics": "lyrics", "narrator": "narrator",
-    "series": "series", "wm/series": "series", "wm/seriespart": "series_part",
-    "series-part": "series_part", "volume": "wm/volume", "wm/volume": "volume",
-}
+ASF_ALIASES = {key.lower(): field for field, key in _fields.ASF_OVERRIDES.items()}
+ASF_ALIASES.update({
+    "author": "artist", "wm/albumartist": "albumartist", "wm/albumtitle": "album",
+    "wm/genre": "genre", "wm/year": "date", "wm/tracknumber": "tracknumber",
+    "wm/partofset": "discnumber", "wm/composer": "composer", "wm/lyrics": "lyrics",
+    "series": "series", "wm/series": "series", "volume": "volume",
+})
 
 
 class TagReadError(Exception):
@@ -180,12 +155,38 @@ def _frame_text(frame):
 def _mp4_text(value):
     if isinstance(value, tuple):
         value = value[0] if value else ""
+    if isinstance(value, str):
+        return value
+    if hasattr(value, "decode"):
+        try:
+            return value.decode("utf-8", "replace")
+        except (TypeError, ValueError):
+            return str(value)
     return str(value)
 
 
 def _id3_values(tags):
     values = {}
+    # TRCK/TPOS hold "number/total" in one frame.  The reverse frame map cannot
+    # represent both canonical fields, so split them here just like MP4 atoms.
+    for frame_id, (number_field, total_field) in (
+            ("TRCK", ("tracknumber", "tracktotal")),
+            ("TPOS", ("discnumber", "disctotal"))):
+        frame = tags.get(frame_id)
+        if frame is None:
+            continue
+        numbers, totals = [], []
+        for text in _frame_text(frame):
+            number, total = split_pair(text)
+            if number:
+                numbers.append(str(number))
+            if total:
+                totals.append(str(total))
+        values.setdefault(number_field, _clean(numbers))
+        values.setdefault(total_field, _clean(totals))
     for frame_id, field in ID3_FRAMES.items():
+        if frame_id in ("TRCK", "TPOS"):
+            continue
         frame = tags.get(frame_id)
         if frame is not None:
             values.setdefault(field, _clean(_frame_text(frame)))
@@ -202,15 +203,29 @@ def _id3_values(tags):
 def _mp4_values(tags):
     values = {}
     for atom, field in MP4_ATOMS.items():
-        if atom in tags:
-            raw = tags[atom]
-            values.setdefault(field, _clean(_mp4_text(v) for v in (raw if isinstance(raw, list) else [raw])))
+        if atom not in tags:
+            continue
+        raw = tags[atom]
+        if atom in ("trkn", "disk"):
+            numbers, totals = [], []
+            for item in (raw if isinstance(raw, list) else [raw]):
+                if isinstance(item, tuple) and len(item) > 1:
+                    if item[0]:
+                        numbers.append(str(item[0]))
+                    if item[1]:
+                        totals.append(str(item[1]))
+            values.setdefault(field, _clean(numbers))
+            values.setdefault("tracktotal" if atom == "trkn" else "disctotal", _clean(totals))
+            continue
+        values.setdefault(field, _clean(
+            _mp4_text(v) for v in (raw if isinstance(raw, list) else [raw])))
     for key in tags.keys():
         field = MP4_FREEFORM.get(str(key).lower())
         if not field:
             continue
         raw = tags[key]
-        values.setdefault(field, _clean(_mp4_text(v) for v in (raw if isinstance(raw, list) else [raw])))
+        values.setdefault(field, _clean(
+            _mp4_text(v) for v in (raw if isinstance(raw, list) else [raw])))
     return values
 
 
