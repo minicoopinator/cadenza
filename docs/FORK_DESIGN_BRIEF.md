@@ -1520,7 +1520,7 @@ features.
 | 8 | M7 — Genius-style curation | done |
 | 9 | M6 — Knowledge graph + Music Map | done |
 | 10 | M9 — MCP client + agent workflows | done |
-| 11 | M10 — Hardening and release | **in progress** |
+| 11 | M10 — Hardening and release | done |
 | 12 | M11 — Technical backlog | queued |
 
 ### M0 — Freeze the design (done)
@@ -1711,7 +1711,7 @@ graph, cache and playlist writes.
 
 ---
 
-### M10 — Hardening and release (in progress)
+### M10 — Hardening and release (done)
 
 Deliverables: Windows/macOS/Linux CI, large-library regression suite, license/attribution docs,
 installer smoke tests and a performance report.
@@ -1728,8 +1728,11 @@ Explicit dislike is now a catalog-only tri-state across library filters, row/car
 profiles and curation; disliked nodes stay visible in the Music Map with badges and remain traversable
 in paths, but are excluded from generated playlists. Map summaries now report traversable counts,
 stale orphan nodes are removed on rebuild, visible nodes keep their connecting edges, and the canvas
-auto-seeds a useful artist after load or rebuild. Remaining M10 work: CI matrix, installer smoke
-tests and the performance report.
+auto-seeds a useful artist after load or rebuild. The CI workflow now runs Python and frontend checks
+on Linux, macOS and Windows; the release workflow builds Linux x64, macOS arm64 and Windows x64
+installers and smoke-tests each frozen sidecar against a throwaway library. `tests/test_large_library.py`
+covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE.md` records both a
+200-track generated benchmark and the 48,178-file real-library baseline.
 
 ---
 

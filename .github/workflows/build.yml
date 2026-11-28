@@ -1,0 +1,116 @@
+name: Build installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.artifact }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            python_arch: x64
+            artifact: Cadenza-linux-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            python_arch: arm64
+            artifact: Cadenza-macos-arm64
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            python_arch: x64
+            artifact: Cadenza-windows-x64
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python_arch }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install native build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf ffmpeg
+
+      - name: Install native build dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install native build dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+
+      - name: Install Python build dependencies
+        run: python -m pip install --upgrade pip pillow mutagen pyinstaller
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Typecheck frontend
+        working-directory: app
+        run: npm run typecheck
+
+      - name: Build Python core sidecar
+        run: python scripts/build_core.py
+
+      - name: Enable VBScript for MSI bundling (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $capability = Get-WindowsCapability -Online -Name VBSCRIPT~~~~
+          if ($capability.State -ne "Installed") {
+            Add-WindowsCapability -Online -Name VBSCRIPT~~~~ | Out-Null
+          }
+
+      - name: Build Tauri installers
+        working-directory: app
+        run: npm run tauri build -- --target ${{ matrix.target }}
+
+      - name: Smoke-test installer bundle and sidecar
+        if: runner.os != 'Windows'
+        run: |
+          python scripts/smoke_installer.py \
+            --bundle-dir "app/src-tauri/target/${{ matrix.target }}/release/bundle" \
+            --sidecar "app/src-tauri/binaries/cadenza-core-${{ matrix.target }}"
+
+      - name: Smoke-test installer bundle and sidecar (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python scripts/smoke_installer.py `
+            --bundle-dir "app/src-tauri/target/${{ matrix.target }}/release/bundle" `
+            --sidecar "app/src-tauri/binaries/cadenza-core-${{ matrix.target }}.exe"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: app/src-tauri/target/${{ matrix.target }}/release/bundle/**
+          if-no-files-found: error

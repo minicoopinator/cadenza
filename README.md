@@ -279,11 +279,11 @@ two-player playback (HTML audio and optional mpv), grouped library browsing with
 the shared full-field registry with music/audiobook separation, standalone artist/album/track
 profiles with cached provenance, opt-in metadata with provenance, the deterministic curation studio,
 the Batch Desk with scope insights, the Music Map with sourced edges and playable paths, and the
-external MCP client with agent workflows and audited, undoable writes. M10 hardening is in progress:
+external MCP client with agent workflows and audited, undoable writes. M10 hardening is complete:
 cover detection/backfill, compilation credits, explicit dislike, profile layout/links and Music Map
-readability have been fixed; CI, installer smoke tests and the performance report remain. After that,
-the technical backlog covers raw/custom frames, rename, custom regex rules, portable backup format
-and optional Last.fm/Discogs/AcoustID adapters.
+readability were fixed, with cross-platform CI, installer smoke tests and documented performance
+baselines. Next, the technical backlog covers raw/custom frames, rename, custom regex rules, portable
+backup format and optional Last.fm/Discogs/AcoustID adapters.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 
@@ -299,8 +299,17 @@ cd app && npm run tauri build
 
 `scripts/build_core.py` uses the host Python and the host Rust target triple. **Windows installers
 must be built on Windows or in Windows CI** — PyInstaller cannot cross-compile a Windows `.exe`
-from Linux. The `Windows build` GitHub workflow produces an unsigned `Cadenza-windows-x64`
-artifact when tagged with `v*`.
+from Linux. The `Build installers` workflow produces unsigned Linux x64, macOS arm64 and Windows
+x64 artifacts when tagged with `v*`. The `CI` workflow runs Python and frontend checks on Linux,
+macOS and Windows for pushes and pull requests.
+
+After a local build, validate the bundle and frozen core with:
+
+```
+python scripts/smoke_installer.py \
+  --bundle-dir app/src-tauri/target/<target>/release/bundle \
+  --sidecar app/src-tauri/binaries/cadenza-core-<target>
+```
 
 ---
 
@@ -310,12 +319,13 @@ artifact when tagged with `v*`.
 python -m pytest -q
 npm --prefix app run typecheck && npm --prefix app run build
 cargo check --manifest-path app/src-tauri/Cargo.toml   # after scripts/build_core.py
+python scripts/perf_report.py --tracks 200             # see docs/PERFORMANCE.md
 ```
 
-The Python suite generates small MP3/FLAC fixtures with `ffmpeg`, Mutagen and Pillow. It includes
-regression checks that no firmware paths or vendored device modules remain in the runtime. UI
-testing uses the real library at `/run/media/mat/500GB/Albums` added as a catalog root, not mock
-files.
+The Python suite generates small MP3 fixtures with `ffmpeg`, Mutagen and Pillow. It includes
+regression checks that no firmware paths or vendored device modules remain in the runtime, plus a
+60-track end-to-end scan/query/graph regression. UI testing uses the real library at
+`/run/media/mat/500GB/Albums` added as a catalog root, not mock files.
 
 ---
 
