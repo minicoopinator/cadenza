@@ -1517,8 +1517,8 @@ features.
 | 5 | M4 — Player + taste | done |
 | 6 | M8 — Local MCP server | done |
 | 7 | M5 — Artist/album/track profiles + provenance | done |
-| 8 | M7 — Genius-style curation | **next** |
-| 9 | M6 — Knowledge graph + Music Map | queued |
+| 8 | M7 — Genius-style curation | done |
+| 9 | M6 — Knowledge graph + Music Map | **next** |
 | 10 | M9 — MCP client + agent workflows | queued |
 | 11 | M10 — Hardening and release | queued |
 | 12 | M11 — Technical backlog | queued |
@@ -1641,7 +1641,7 @@ backup/undo path. No lookup writes tags automatically.
 
 ---
 
-### M7 — Genius-style curation (next)
+### M7 — Genius-style curation (done)
 
 Deliverables:
 
@@ -1657,9 +1657,19 @@ Deliverables:
 Acceptance: hard constraints hold without an LLM; the LLM never writes tags or invents tracks; the
 playlist is editable before save/play.
 
+**Status (2026-11-28):** landed. `curator.py` builds bounded local candidate pools and scores them
+from tags and catalog taste (rating, liked, plays, skips, recency), then selects with deterministic
+MMR. Familiarity/adventure/hotness are bounded weights; hotness uses *local recent plays* only because
+the chart source policy is still open. Hard artist-cap, year-range, exclude-live/exclude-covers and
+excluded-track filters apply before selection, so they hold without any language model. Seven modes
+(two seeds, artist radio, deep cuts, forgotten favorites, genre bridge, era map, less like this) share
+the engine. Every pick has a score and explanation chips; drafts can be pinned, swapped, excluded and
+regenerated, then played or saved as `.m3u8`. The optional prompt parser runs locally and emits only
+a name, length and constraints — never file IDs or an order.
+
 ---
 
-### M6 — Knowledge graph + Music Map (queued)
+### M6 — Knowledge graph + Music Map (next)
 
 Deliverables:
 

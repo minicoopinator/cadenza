@@ -5,6 +5,7 @@ import type {
   CoverResizeOptions, CoverSource, EditResult, HygieneScan, ImageGenerateOptions,
   ImageModelResult, AlbumMetadata, AlbumDetail, AlbumProfile, ArtistMetadata, ArtistProfile,
   FieldRegistry, ProfileNote, TrackProfile,
+  CurateConstraints, CurateResult, CuratorMode, PromptParse,
   LibraryData, LibraryFolders, LibraryKind, MetadataSource,
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
@@ -232,6 +233,14 @@ export const core = {
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>
     call<{ file: string; count: number }>("save_playlist", { path, name, tracks, folder, overwrite }),
+
+  curatorModes: () => call<{ items: CuratorMode[] }>("curator_modes"),
+  curatorParsePrompt: (prompt: string) => call<PromptParse>("curator_parse_prompt", { prompt }),
+  curatePlaylist: (
+    params: { mode: string; seed_paths: string[]; length: number; familiarity: number; adventure: number;
+              hotness: number; constraints: CurateConstraints; pinned: string[]; excluded: string[]; name: string },
+    onProgress?: Progress, onRequest?: RequestId,
+  ) => call<CurateResult>("curate_playlist", params, onProgress, onRequest),
 
   tags: (path: string) => call<TagRow[]>("tags", { path }),
   tagsRead: (path: string, tracks: string[]) => call<TagRow[]>("tags_read", { path, tracks }),

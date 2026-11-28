@@ -17,7 +17,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import (__version__, ai_art, catalog, cleanup, core, editor, fields, lyrics,
+from . import (__version__, ai_art, catalog, cleanup, core, curator, editor, fields, lyrics,
                mcp_server, playlists, playerctl, pristine, profiles, replaygain)
 from .paths import PathEscape
 
@@ -255,6 +255,27 @@ def library_folders(params, emit):
 @method()
 def library_highlights(params, emit):
     return catalog.Catalog().highlights(params, limit=int(params.get("limit", 12)))
+
+
+@method()
+def curator_modes(params, emit):
+    """Mode labels for the curation studio; no network or catalog access."""
+    return {"items": [{"id": mode, "label": label} for mode, label in curator.MODE_LABELS.items()]}
+
+
+@method()
+def curator_parse_prompt(params, emit):
+    """Local proposal only: a name and constraints, never file IDs or an order."""
+    return curator.parse_prompt(params.get("prompt", ""))
+
+
+@method(heavy=True)
+def curate_playlist(params, emit):
+    """Deterministic two-seed / mode curation with MMR and per-pick explanations."""
+    try:
+        return curator.curate(params, emit)
+    except curator.CurateError as error:
+        raise RpcError(str(error), "bad") from error
 
 
 @method()

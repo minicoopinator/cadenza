@@ -722,7 +722,7 @@ class Catalog:
                 values).fetchone()[0]
             rows = db.execute(f"""
                 SELECT f.id AS file_id, f.path, f.root_id, r.path AS root_path,
-                       f.size, f.mtime_ns, t.*
+                       f.size, f.mtime_ns, f.added_ns, t.*
                   FROM tracks t JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id
                  WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?
             """, [*values, page_size, offset]).fetchall()

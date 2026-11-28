@@ -482,6 +482,40 @@ export interface LibraryData {
   playlists: PlaylistSummary[];
 }
 
+export interface CurateChip { label: string; tone: "good" | "warn" | "bad" | "info" }
+
+export interface CuratedItem {
+  path: string; relative: string; title: string; artist: string; album: string;
+  year: number | null; duration_ms: number | null;
+  score: number; reason: string; chips: CurateChip[];
+}
+
+export interface CurateConstraints {
+  exclude_live: boolean; exclude_covers: boolean;
+  year_min: number | null; year_max: number | null;
+  max_per_artist: number; only_library: boolean;
+  genre: string; mood: string;
+}
+
+export interface CurateResult {
+  mode: string; name: string; items: CuratedItem[]; total: number;
+  options: { mode: string; length: number; familiarity: number; adventure: number; hotness: number;
+             constraints: CurateConstraints; seeds: string[]; pinned: string[]; excluded: string[] };
+  warnings: string[]; hotness_source: string;
+}
+
+export interface CuratorMode { id: string; label: string }
+
+export interface PromptParse {
+  name: string; constraints: CurateConstraints; length?: number | null;
+  notes: string[]; source: string;
+}
+
+export const DEFAULT_CURATE_CONSTRAINTS: CurateConstraints = {
+  exclude_live: false, exclude_covers: false, year_min: null, year_max: null,
+  max_per_artist: 3, only_library: true, genre: "", mood: "",
+};
+
 export interface ImageModelResult { models: string[] }
 export interface ImageGenerateOptions {
   base_url: string;

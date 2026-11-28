@@ -6,8 +6,8 @@ machinery removed and a catalog-first architecture in its place.
 
 > **Status: early development (Phase 3).** The catalog, registry-driven full field editor, safe tag
 > engine, hygiene tools, MCP server, player (including native mpv), grouped library browsing,
-> artist/album inspector panels, and Batch Desk all have passing automated tests and browser smoke
-> coverage. The knowledge graph, taste-driven playlist studio and full standalone profile pages
+> standalone artist/album/track profiles with provenance, the taste-driven curation studio, and Batch
+> Desk all have passing automated tests and browser smoke coverage. The knowledge graph and Music Map
 > described in the [design brief](docs/FORK_DESIGN_BRIEF.md) are still to come. Work on a copy of a
 > library first and keep backups of anything you care about.
 
@@ -95,6 +95,12 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
 
 - Build `.m3u8` playlists by searching the catalog, adding tracks, reordering and saving. Existing
   playlists can be reopened and edited; entries pointing at missing files are flagged.
+- **Curation studio:** pick one or two seed tracks, choose a mode and adjust
+  familiarity/adventure/hotness, then generate a deterministic draft with explanation chips. Hard
+  constraints (artist cap, year range, exclude live/covers) hold without any AI; pin, swap, exclude
+  and regenerate before playing or saving. The optional prompt parser runs locally and proposes only
+  rules and a name — never file IDs or a track order. "Hotness" uses local recent plays until a chart
+  source policy is chosen.
 - A bottom player bar queues tracks from the library or a playlist and records plays, skips and
   likes back into the catalog. It has two providers: the platform's HTML audio element (default),
   and an optional native mpv satellite for formats the browser cannot decode. Enable mpv in
@@ -224,8 +230,9 @@ python -m cadenza serve                  # JSON-lines RPC used by the desktop ap
 - **`cadenza/` (Python)** — SQLite catalog, incremental scanner and FTS search (`catalog.py`),
   shared canonical field registry (`fields.py`), format-aware multi-value tag reader (`tag_io.py`),
   safe tag/cover edit engine (`editor.py`), lyrics (`lyrics.py`), playlists (`playlists.py`),
-  hygiene (`cleanup.py`), opt-in artist/release metadata with provenance (`metadata.py`), path
-  safety (`paths.py`), and a JSON-lines RPC server (`rpc.py`).
+  hygiene (`cleanup.py`), profiles and cached provenance (`profiles.py`), deterministic playlist
+  curation (`curator.py`), opt-in artist/release metadata (`metadata.py`), path safety (`paths.py`),
+  and a JSON-lines RPC server (`rpc.py`).
 - **`app/src-tauri/` (Rust)** — Tauri 2 shell. Starts the core as a sidecar, relays requests and
   progress events, and provides native dialogs and window effects.
 - **`app/src/` (React + TypeScript)** — typed RPC client, store and pages. No direct filesystem
@@ -247,13 +254,12 @@ The full ordering and acceptance criteria live in [docs/FORK_DESIGN_BRIEF.md](do
 Landed so far: catalog foundation, pristine-tag hygiene, local MCP server with approval flow,
 two-player playback (HTML audio and optional mpv), grouped library browsing with taste signals,
 the shared full-field registry with music/audiobook separation, standalone artist/album/track
-profiles with cached provenance, opt-in metadata with provenance, and the Batch Desk with scope
-insights. Next, in this order:
+profiles with cached provenance, opt-in metadata with provenance, the deterministic curation studio,
+and the Batch Desk with scope insights. Next, in this order:
 
-1. Genius-style two-seed curation with deterministic scoring, explanation chips and editable drafts.
-3. Music Map / Six Degrees with sourced edges and playable paths.
-4. MCP client and external agent/provider configuration.
-5. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable
+1. Music Map / Six Degrees with sourced edges and playable paths.
+2. MCP client and external agent/provider configuration.
+3. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable
    backup format and optional Last.fm/Discogs/AcoustID adapters).
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
