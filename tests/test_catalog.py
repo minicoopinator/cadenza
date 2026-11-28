@@ -96,6 +96,18 @@ def test_search_fts_and_pagination(monkeypatch, tmp_path, library):
     assert filtered["total"] == 4
 
 
+def test_explicit_sort_direction(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    asc = [item["path"] for item in store.query(
+        {"page_size": 50, "sort": "path", "sort_dir": "asc"})["items"]]
+    desc = [item["path"] for item in store.query(
+        {"page_size": 50, "sort": "path", "sort_dir": "desc"})["items"]]
+    assert len(asc) == 12
+    assert desc == list(reversed(asc))
+    assert store.query({"page_size": 1, "sort": "genre", "sort_dir": "asc"})["total"] == 12
+
+
 def test_refreshing_several_paths_uses_each_own_file_id(monkeypatch, tmp_path, library):
     store, _ = fresh(monkeypatch, tmp_path, library)
     store.scan()

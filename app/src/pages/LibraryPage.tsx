@@ -1,8 +1,9 @@
 import {
-  ChevronRight, Database, Disc3, FolderPlus, FolderTree, LibraryBig,
-  ListMusic, RefreshCw, ScanLine, Search, SlidersHorizontal, Sparkles, UserRound, X,
+  CaptionsOff, ChevronRight, Columns3, Database, Disc3, FolderPlus, FolderTree,
+  ImageOff, LibraryBig, ListMusic, RefreshCw, ScanLine, Search, SlidersHorizontal,
+  Sparkles, UserRound, X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Inspector } from "../components/Inspector";
 import { GroupGrid, GroupList, LikeButton, RatingStars, SectionHeader } from "../components/LibraryCards";
@@ -41,6 +42,19 @@ const GROUP_SORTS: Array<[string, string]> = [
 
 function groupId(kind: GroupKind, group: LibraryGroup): string {
   return `${kind}:${group.artist}:${group.name}`;
+}
+
+function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* unavailable */ }
 }
 
 function CompactTrackList({ tracks, onPlay, onLike, onSelect }: {
@@ -106,6 +120,13 @@ export function LibraryPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [newPath, setNewPath] = useState("");
   const [revision, setRevision] = useState(0);
+  const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(() =>
+    new Set(loadJson<string[]>("cadenza-library-hidden-columns", [])));
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() =>
+    loadJson<Record<string, number>>("cadenza-library-column-widths", {}));
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [sortDir, setSortDir] = useState<"asc" | "desc" | undefined>(undefined);
+  const columnsRef = useRef<HTMLDivElement>(null);
 
   const visibleRoots = useMemo(() => roots.filter((item) => item.kind === libraryKind), [roots, libraryKind]);
   const root = visibleRoots.find((item) => item.id === rootId) ?? visibleRoots[0] ?? null;
@@ -115,6 +136,18 @@ export function LibraryPage() {
   const selectedTracks = useMemo(() => selection
     .map((path) => selectionTracks[path])
     .filter((track): track is Track => Boolean(track)), [selection, selectionTracks]);
+  const tableVisible = view === "tracks" || view === "folders";
+
+  useEffect(() => saveJson("cadenza-library-hidden-columns", [...hiddenColumns]), [hiddenColumns]);
+  useEffect(() => saveJson("cadenza-library-column-widths", columnWidths), [columnWidths]);
+  useEffect(() => {
+    if (!columnsOpen) return;
+    const onDown = (event: PointerEvent) => {
+      if (!columnsRef.current?.contains(event.target as Node)) setColumnsOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [columnsOpen]);
 
   useEffect(() => {
     if (rootId !== null && visibleRoots.length && !visibleRoots.some((item) => item.id === rootId)) setRootId(null);
@@ -124,6 +157,7 @@ export function LibraryPage() {
 
   useEffect(() => {
     setSort(grouped ? "name" : "path");
+    setSortDir(undefined);
     setPage(1);
     setInitial(null);
   }, [view, grouped]);
@@ -151,6 +185,7 @@ export function LibraryPage() {
       if (view === "tracks" || view === "folders") {
         const result = await core.query({
           ...filters, sort, page, page_size: PAGE_SIZE,
+          ...(sortDir ? { sort_dir: sortDir } : {}),
           ...(view === "folders" && folderPath ? { folder: folderPath } : {}),
         });
         setRows(result.items);
@@ -178,7 +213,7 @@ export function LibraryPage() {
     } finally {
       setLoading(false);
     }
-  }, [view, grouped, filters, sort, page, initial, folderPath, revision]);
+  }, [view, grouped, filters, sort, sortDir, page, initial, folderPath, revision]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -225,6 +260,7 @@ export function LibraryPage() {
     setSearch("");
     setQuery("");
     setSort("album");
+    setSortDir(undefined);
     setPage(1);
     setView("tracks");
     toast.info(`${result.total} track(s) from “${group.name}” added to the work set`);
@@ -325,33 +361,74 @@ export function LibraryPage() {
     setRevision((value) => value + 1);
   }, [refreshStats]);
 
-  const trackColumns = useMemo<Column<Track>[]>(() => [
+  const columnDefs = useMemo<Array<Column<Track> & { sortKey: string }>>(() => [
     {
-      key: "title", header: "Title", width: "2.2fr",
+      key: "title", header: "Title", width: "2.2fr", sortKey: "title",
       render: (row) => (
         <div className="flex min-w-0 items-center gap-2">
           {covers[row.path] && <img src={covers[row.path] ?? undefined} alt="" className="size-7 shrink-0 rounded object-cover" />}
           <span className="truncate">{row.title || row.relative.split("/").pop()}</span>
-          {!row.has_cover && <span className="shrink-0 rounded bg-white/[.07] px-1 text-[9px] text-faint">no art</span>}
-          {!row.has_lyrics && <span className="shrink-0 rounded bg-white/[.07] px-1 text-[9px] text-faint">no lyrics</span>}
+          {!row.has_cover && (
+            <span title="No cover art" aria-label="No cover art"
+              className="grid size-4 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[.06] text-faint">
+              <ImageOff className="size-2.5" />
+            </span>
+          )}
+          {!row.has_lyrics && (
+            <span title="No lyrics" aria-label="No lyrics"
+              className="grid size-4 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[.06] text-faint">
+              <CaptionsOff className="size-2.5" />
+            </span>
+          )}
         </div>
       ),
     },
-    { key: "artist", header: "Artist", width: "1.2fr", render: (row) => row.artist },
-    { key: "album", header: "Album", width: "1.3fr", render: (row) => row.album },
-    { key: "genre", header: "Genre", width: "1fr", render: (row) => row.genre },
-    { key: "year", header: "Year", width: "64px", render: (row) => row.year || "—" },
+    { key: "artist", header: "Artist", width: "1.2fr", sortKey: "artist", render: (row) => row.artist },
+    { key: "album", header: "Album", width: "1.3fr", sortKey: "album", render: (row) => row.album },
+    { key: "genre", header: "Genre", width: "1fr", sortKey: "genre", render: (row) => row.genre },
+    { key: "year", header: "Year", width: "64px", sortKey: "year", render: (row) => row.year || "—" },
     {
-      key: "rating", header: "Rating", width: "88px",
+      key: "rating", header: "Rating", width: "88px", sortKey: "rating",
       render: (row) => <RatingStars value={row.rating} onChange={(value) => void writeRatings([row], value)} />,
     },
     {
-      key: "liked", header: "Like", width: "44px",
+      key: "liked", header: "Like", width: "44px", sortKey: "likes",
       render: (row) => <LikeButton liked={row.liked} onToggle={() => void setLiked(row, !row.liked)}
         label={`${row.liked ? "Unlike" : "Like"} ${row.title}`} />,
     },
-    { key: "time", header: "Time", width: "68px", align: "right", render: (row) => formatDuration(row.duration_ms ?? 0) },
+    {
+      key: "time", header: "Time", width: "68px", align: "right", sortKey: "duration",
+      render: (row) => formatDuration(row.duration_ms ?? 0),
+    },
   ], [covers, setLiked, writeRatings]);
+  const trackColumns = useMemo(() => columnDefs.filter((column) => !hiddenColumns.has(column.key)),
+    [columnDefs, hiddenColumns]);
+
+  const sortColumn = (key: string) => {
+    if (sort === key) setSortDir((direction) => direction === "asc" ? "desc" : "asc");
+    else { setSort(key); setSortDir("asc"); }
+    setPage(1);
+  };
+  const resizeColumn = (key: string, width: number) => {
+    setColumnWidths((current) => current[key] === width ? current : { ...current, [key]: width });
+  };
+  const toggleColumn = (key: string) => {
+    setHiddenColumns((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else if (current.size >= columnDefs.length - 1) {
+        toast.error("Keep at least one column visible");
+        return current;
+      } else next.add(key);
+      return next;
+    });
+  };
+  const resetColumns = () => {
+    setHiddenColumns(new Set());
+    setColumnWidths({});
+    setColumnsOpen(false);
+    toast.success("Column layout reset");
+  };
 
   const selectRows = useCallback((next: Set<string>) => {
     setSelection(rows.filter((row) => next.has(row.path)));
@@ -362,6 +439,8 @@ export function LibraryPage() {
     <VirtualTable rows={rows} columns={trackColumns} rowId={(row) => row.path}
       selected={selected} onSelect={selectRows}
       onActivate={(row) => queueTracks(rows, rows.findIndex((item) => item.path === row.path))}
+      sort={sortDir ? { key: sort, direction: sortDir } : undefined} onSort={sortColumn}
+      columnWidths={columnWidths} onColumnResize={resizeColumn}
       empty={empty} />
   );
 
@@ -405,7 +484,9 @@ export function LibraryPage() {
                 className="w-[150px] rounded-xl border border-white/10 bg-white/[.05] py-2 pl-8 pr-3 text-[12.5px] outline-none placeholder:text-faint focus:border-accent-hi/60 2xl:w-[230px]" />
             </div>
             {paged && (
-              <select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1); }} aria-label="Sort"
+              <select value={sort} onChange={(event) => {
+                setSort(event.target.value); setSortDir(undefined); setPage(1);
+              }} aria-label="Sort"
                 className="cursor-pointer rounded-xl border border-white/10 bg-white/[.05] px-2.5 py-2 text-[12.5px] outline-none">
                 {sorts.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
@@ -463,6 +544,31 @@ export function LibraryPage() {
           <Button size="sm" onClick={() => setFiltersOpen((open) => !open)} icon={<SlidersHorizontal className="size-3.5" />}>
             Filters{activeFilters ? ` · ${activeFilters}` : ""}
           </Button>
+          {tableVisible && (
+            <div ref={columnsRef} className="relative">
+              <Button size="sm" aria-pressed={columnsOpen} icon={<Columns3 className="size-3.5" />}
+                onClick={() => setColumnsOpen((open) => !open)}>
+                Columns{hiddenColumns.size ? ` · ${columnDefs.length - hiddenColumns.size}` : ""}
+              </Button>
+              {columnsOpen && (
+                <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-xl border border-white/10 bg-[#1b1e25]/95 p-2 shadow-2xl backdrop-blur-xl">
+                  <div className="mb-1 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-faint">Visible columns</div>
+                  {columnDefs.map((column) => (
+                    <label key={column.key}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-[11.5px] text-muted transition hover:bg-white/[.07] hover:text-text">
+                      <input type="checkbox" checked={!hiddenColumns.has(column.key)}
+                        onChange={() => toggleColumn(column.key)} className="accent-current" />
+                      {column.header}
+                    </label>
+                  ))}
+                  <button type="button" onClick={resetColumns}
+                    className="mt-1 w-full cursor-pointer rounded-lg border-t border-white/[.08] px-1.5 pt-2 text-left text-[11px] text-faint hover:text-text">
+                    Reset layout
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {hasFilter && <Button size="sm" variant="subtle" icon={<X className="size-3.5" />} onClick={clearFilters}>Clear</Button>}
           {groupFilter && view === "tracks" && (
             <span className="rounded-lg border border-accent-hi/25 bg-accent/15 px-2 py-1 text-[11.5px] text-muted">
@@ -646,6 +752,16 @@ export function LibraryPage() {
           <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-muted">
             <span>{totalCount.toLocaleString()} {grouped ? (totalCount === 1 ? view.slice(0, -1) : view) : (totalCount === 1 ? "track" : "tracks")}</span>
             {selected.size > 0 && <span>{selected.size} in work set</span>}
+            {tableVisible && (
+              <>
+                <button type="button" disabled={!rows.length}
+                  onClick={() => selectRows(new Set(rows.map((row) => row.path)))}
+                  className="cursor-pointer rounded-lg px-2 py-1 text-[11px] text-accent-hi hover:bg-white/10 disabled:opacity-30">
+                  Select page
+                </button>
+                <span className="text-[10.5px] text-faint">Shift-click range · Ctrl-click add · Ctrl+A all</span>
+              </>
+            )}
             {!grouped && <span className="ml-auto">{formatBytes(rows.reduce((sum, row) => sum + (row.size ?? 0), 0))} on this page</span>}
             <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}
               className={`cursor-pointer rounded-lg px-2 py-1 hover:bg-white/10 disabled:opacity-30 ${grouped && !selected.size ? "ml-auto" : ""}`}>Previous</button>

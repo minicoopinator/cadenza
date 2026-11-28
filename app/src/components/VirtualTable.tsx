@@ -1,7 +1,10 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  useCallback, useEffect, useMemo, useRef,
+  type PointerEvent as ReactPointerEvent, type ReactNode,
+} from "react";
 
 export interface Column<T> {
   key: string;
@@ -10,6 +13,8 @@ export interface Column<T> {
   width: string;
   render: (row: T) => ReactNode;
   align?: "left" | "right";
+  /** Backend sort value used when the header is clickable. */
+  sortKey?: string;
 }
 
 export interface RowGroup<T> {
@@ -34,6 +39,12 @@ interface Props<T> {
   collapsed?: Set<string>;
   onToggleGroup?: (key: string) => void;
   renderGroup?: (group: RowGroup<T>) => ReactNode;
+  /** Current backend sort, shown as an arrow in the matching header. */
+  sort?: { key: string; direction: "asc" | "desc" };
+  onSort?: (key: string) => void;
+  /** Pixel overrides for columns the user has resized. */
+  columnWidths?: Record<string, number>;
+  onColumnResize?: (key: string, width: number) => void;
 }
 
 type Item<T> =
@@ -43,10 +54,14 @@ type Item<T> =
 export function VirtualTable<T>({
   rows, columns, rowId, selected, onSelect, onActivate, rowHeight = 38, empty,
   groups, collapsed, onToggleGroup, renderGroup,
+  sort, onSort, columnWidths, onColumnResize,
 }: Props<T>) {
   const parent = useRef<HTMLDivElement>(null);
   const anchor = useRef<number>(-1);
-  const template = columns.map((c) => c.width).join(" ");
+  const template = columns.map((c) => {
+    const width = columnWidths?.[c.key];
+    return width ? `${Math.round(width)}px` : c.width;
+  }).join(" ");
   const headerHeight = 42;
 
   const items = useMemo<Item<T>[]>(() => {
@@ -119,10 +134,61 @@ export function VirtualTable<T>({
 
   useEffect(() => { if (selected.size === 0) anchor.current = -1; }, [selected]);
 
+  const beginResize = (event: ReactPointerEvent<HTMLDivElement>, key: string) => {
+    if (!onColumnResize) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const cell = event.currentTarget.parentElement;
+    const startWidth = cell?.getBoundingClientRect().width ?? 120;
+    const startX = event.clientX;
+    const onMove = (move: PointerEvent) => {
+      onColumnResize(key, Math.max(48, Math.min(800, startWidth + move.clientX - startX)));
+    };
+    const onEnd = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onEnd);
+      document.removeEventListener("pointercancel", onEnd);
+      document.body.style.cursor = "";
+    };
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onEnd);
+    document.addEventListener("pointercancel", onEnd);
+    document.body.style.cursor = "col-resize";
+  };
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown} tabIndex={0} role="grid" aria-multiselectable>
+    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}
+      onMouseDown={(event) => {
+        // Clicking a row should arm keyboard selection without stealing focus from inline controls.
+        if (!(event.target as HTMLElement).closest("button, input, select, textarea")) event.currentTarget.focus();
+      }}
+      tabIndex={0} role="grid" aria-multiselectable>
       <div className="grid px-3 pb-2 pt-1 text-[11.5px] font-semibold uppercase tracking-wide text-muted" style={{ gridTemplateColumns: template }}>
-        {columns.map((c) => <div key={c.key} className={clsx("truncate px-2", c.align === "right" && "text-right")}>{c.header}</div>)}
+        {columns.map((c) => {
+          const sorted = sort?.key === c.sortKey;
+          return (
+            <div key={c.key} className={clsx("group relative flex min-w-0 items-center px-2",
+              c.align === "right" && "justify-end text-right")}>
+              {onSort && c.sortKey ? (
+                <button type="button" onClick={() => onSort(c.sortKey as string)}
+                  title={`Sort by ${c.header}${sorted ? ` (${sort?.direction === "asc" ? "A–Z" : "Z–A"})` : ""}`}
+                  className="flex min-w-0 cursor-pointer items-center gap-1 truncate text-left uppercase tracking-wide transition hover:text-text">
+                  <span className="truncate">{c.header}</span>
+                  {sorted && (sort?.direction === "asc"
+                    ? <ArrowUp className="size-3 shrink-0 text-accent-hi" />
+                    : <ArrowDown className="size-3 shrink-0 text-accent-hi" />)}
+                </button>
+              ) : <span className="truncate">{c.header}</span>}
+              {onColumnResize && (
+                <div role="separator" aria-orientation="vertical" aria-label={`Resize ${c.header} column`}
+                  title="Drag to resize column" onPointerDown={(event) => beginResize(event, c.key)}
+                  className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize touch-none">
+                  <span className="absolute right-0 top-1/2 h-4 w-px -translate-y-1/2 bg-white/10 transition group-hover:bg-accent-hi/80" />
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
       <div ref={parent} className="scroll relative min-h-0 flex-1 overflow-y-auto rounded-xl">
         {items.length === 0 ? empty : (

@@ -673,6 +673,7 @@ class Catalog:
             "title": "t.title COLLATE NOCASE, t.artist COLLATE NOCASE",
             "artist": "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.track_no",
             "album": "t.album COLLATE NOCASE, t.disc_no, t.track_no",
+            "genre": "t.genre COLLATE NOCASE, t.title COLLATE NOCASE",
             "year": "t.year DESC, t.artist COLLATE NOCASE",
             "duration": "t.duration_ms DESC",
             "recent": "f.modified_ns DESC",
@@ -684,6 +685,28 @@ class Catalog:
             "path": "f.path COLLATE NOCASE",
         }
         order = sorts.get(params.get("sort", "path"), sorts["path"])
+        # A header click supplies an explicit direction. Without it, the sort names keep their
+        # established "best first" defaults (newest, highest rated, most played, ...).
+        direction = str(params.get("sort_dir", "")).lower()
+        if direction in ("asc", "desc"):
+            fields = {
+                "title": ["t.title COLLATE NOCASE", "t.artist COLLATE NOCASE"],
+                "artist": ["t.artist COLLATE NOCASE", "t.album COLLATE NOCASE", "t.track_no"],
+                "album": ["t.album COLLATE NOCASE", "t.disc_no", "t.track_no"],
+                "genre": ["t.genre COLLATE NOCASE", "t.title COLLATE NOCASE"],
+                "year": ["t.year", "t.artist COLLATE NOCASE"],
+                "duration": ["t.duration_ms"],
+                "recent": ["f.modified_ns"],
+                "added": ["f.added_ns"],
+                "plays": ["t.play_count", "t.last_played_ns"],
+                "played": ["t.last_played_ns"],
+                "rating": ["t.rating", "t.title COLLATE NOCASE"],
+                "likes": ["t.liked", "t.title COLLATE NOCASE"],
+                "path": ["f.path COLLATE NOCASE"],
+            }
+            suffix = " DESC" if direction == "desc" else " ASC"
+            order = ", ".join(f"{field}{suffix}" for field in fields.get(
+                params.get("sort", "path"), fields["path"]))
         page, page_size, offset = self._paging(params)
         with self.connection() as db:
             total = db.execute(
