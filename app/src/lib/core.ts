@@ -13,7 +13,7 @@ import type {
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit,
   McpConfigExport, McpServerOverview, McpToolItem, AgentOperation,
   OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
-  ReplayGainInfo, Root, ScanReport, TagRow,
+  RawChange, RawFrameRow, RawPreviewRow, ReplayGainInfo, Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -26,6 +26,7 @@ export class CoreError extends Error {
 
 type Progress = (line: string) => void;
 type RequestId = (id: number) => void;
+type EditOptions = CoverResizeOptions & { raw_changes?: Record<string, RawChange[]> };
 interface RpcMessage {
   event?: string;
   id?: number;
@@ -271,12 +272,16 @@ export const core = {
 
   tags: (path: string) => call<TagRow[]>("tags", { path }),
   tagsRead: (path: string, tracks: string[]) => call<TagRow[]>("tags_read", { path, tracks }),
+  rawFramesRead: (path: string, tracks: string[]) =>
+    call<RawFrameRow[]>("raw_frames_read", { path, tracks }),
+  rawFramesPreview: (path: string, changes: Record<string, RawChange[]>) =>
+    call<{ items: RawPreviewRow[]; total: number }>("raw_frames_preview", { path, raw_changes: changes }),
   editsPreview: (path: string, changes: Record<string, Record<string, string | string[]>>) =>
     call<{ items: Array<{ path: string; current: Record<string, string>; planned: Record<string, string[]>; error: string | null }>; total: number }>(
       "edits_preview", { path, changes }),
   applyEdits: (
     path: string, changes: Record<string, Record<string, string | string[]>>,
-    cover: CoverSource | null, embed: boolean, folder: boolean, options: CoverResizeOptions = {},
+    cover: CoverSource | null, embed: boolean, folder: boolean, options: EditOptions = {},
   ) => call<EditResult>("apply_edits", { path, changes, embed, folder, ...(cover ?? {}), ...options }),
   bulkResizeCovers: (path: string, tracks: string[], max_side = 128) =>
     call<EditResult>("bulk_resize_covers", { path, tracks, max_side }),

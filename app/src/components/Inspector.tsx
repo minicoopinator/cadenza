@@ -1,8 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import {
-  AudioLines, Disc3, ExternalLink, GripVertical, Heart, ImagePlus, Info, PanelRightClose,
-  PanelRightOpen, Save, Sparkles, UserRound, X,
+  AudioLines, Braces, Disc3, ExternalLink, GripVertical, Heart, ImagePlus, Info, PanelRightClose,
+  PanelRightOpen, Plus, Save, Sparkles, Trash2, UserRound, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
@@ -13,7 +13,8 @@ import { useStore, type ActivityStatus, type InspectorTab } from "../lib/store";
 import {
   type AlbumDetail, type AlbumMetadata, type ArtistMetadata, type CoverCurrentInfo,
   type FieldDefinition, type FieldRegistry, type LyricsImportTrack, type LyricsInfo,
-  type LyricsMode, type LibraryGroup, type LrclibResult, type Root, type Track,
+  type LyricsMode, type LibraryGroup, type LrclibResult, type RawChange, type RawFormat,
+  type RawFrameRow, type RawPreviewRow, type Root, type Track,
 } from "../lib/types";
 import { AlbumMetadataDialog } from "./AlbumMetadataDialog";
 import { LikeButton, RatingStars, formatWhen } from "./LibraryCards";
@@ -25,6 +26,7 @@ const TABS: Array<{ id: InspectorTab; label: string; icon: typeof Info }> = [
   { id: "album", label: "Album", icon: Disc3 },
   { id: "artist", label: "Artist", icon: UserRound },
   { id: "tags", label: "Tags", icon: Save },
+  { id: "raw", label: "Custom", icon: Braces },
   { id: "art", label: "Art", icon: ImagePlus },
   { id: "lyrics", label: "Lyrics", icon: AudioLines },
   { id: "taste", label: "Taste", icon: Heart },
@@ -259,6 +261,263 @@ function TagsPanel({ tracks, root, registry, tagRows, onChanged }: PanelProps) {
           const next = draftFromTags(tagRows, fields);
           setDraft(next.draft); setMixed(next.mixed); setDirty(new Set());
         }}>Reset</Button>
+      </div>
+    </div>
+  );
+}
+
+const RAW_KINDS: Record<RawFormat, string[]> = {
+  id3: ["TXXX", "WXXX"],
+  mp4: ["freeform"],
+  vorbis: ["comment"],
+  ape: ["item"],
+  asf: ["attribute"],
+};
+const SUFFIX_FORMAT: Record<string, RawFormat> = {
+  mp3: "id3", m4a: "mp4", mp4: "mp4", m4b: "mp4", aac: "mp4",
+  flac: "vorbis", ogg: "vorbis", oga: "vorbis", opus: "vorbis", ape: "ape", wma: "asf",
+};
+
+function formatForTrack(track: Track): RawFormat | null {
+  return SUFFIX_FORMAT[(track.relative || "").split(".").pop()?.toLowerCase() ?? ""] ?? null;
+}
+
+function splitRawValues(text: string): string[] {
+  return text.split(/[;\n]/).map((value) => value.trim()).filter(Boolean);
+}
+
+function rawLabel(frame: RawChange): string {
+  const values = frame.values.length ? frame.values.join("; ") : "(delete)";
+  return `${frame.kind}:${frame.key} = ${values}`;
+}
+
+interface RawDraftRow {
+  id: string;
+  format: RawFormat;
+  kind: string;
+  key: string;
+  values: string;
+  remove: boolean;
+  existing: boolean;
+}
+
+interface RawPreviewEntry {
+  root: string;
+  row: RawPreviewRow;
+}
+
+/** Custom, non-registry frames: validated, previewed and backed up like every other write. */
+function RawPanel({ tracks, root, onChanged }: PanelProps) {
+  const actions = useStore();
+  const [rows, setRows] = useState<RawFrameRow[]>([]);
+  const [draft, setDraft] = useState<RawDraftRow[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState(0);
+  const [preview, setPreview] = useState<RawPreviewEntry[] | null>(null);
+  const selectionKey = tracks.map((track) =>
+    `${track.root_path || root?.path}:${track.relative}:${track.mtime_ns ?? ""}`).join("|");
+
+  useEffect(() => {
+    let alive = true;
+    setRows([]);
+    const byRoot = new Map<string, string[]>();
+    for (const track of tracks.slice(0, 200)) {
+      const rootPath = track.root_path || root?.path;
+      if (!rootPath || !track.relative) continue;
+      byRoot.set(rootPath, [...(byRoot.get(rootPath) ?? []), track.relative]);
+    }
+    void Promise.all([...byRoot].map(async ([rootPath, relatives]) => {
+      const items = await core.rawFramesRead(rootPath, relatives);
+      return items.map((item) => ({ ...item, path: `${rootPath}/${item.path}` }));
+    })).then((groups) => { if (alive) setRows(groups.flat()); })
+      .catch((error) => toast.error((error as Error).message));
+    return () => { alive = false; };
+  }, [selectionKey, version]);
+
+  const rowsKey = rows.map((row) => `${row.path}:${row.frames.map(
+    (frame) => `${frame.format}/${frame.kind}/${frame.key}/${frame.values.join(",")}`).join(";")}`).join("|");
+  useEffect(() => {
+    const unique = new Map<string, RawDraftRow>();
+    for (const row of rows) {
+      for (const frame of row.frames) {
+        const id = `${frame.format}|${frame.kind}|${frame.key}`;
+        if (!unique.has(id)) unique.set(id, {
+          id, format: frame.format as RawFormat, kind: frame.kind, key: frame.key,
+          values: frame.values.join("; "), remove: false, existing: true,
+        });
+      }
+    }
+    setDraft([...unique.values()]);
+    setDirty(false);
+  }, [rowsKey]);
+
+  const update = (id: string, patch: Partial<RawDraftRow>) => {
+    setDraft((current) => current.map((row) => row.id === id ? { ...row, ...patch } : row));
+    setDirty(true);
+  };
+
+  const changesByRoot = () => {
+    const byRoot = new Map<string, Record<string, RawChange[]>>();
+    for (const track of tracks) {
+      const rootPath = track.root_path || root?.path;
+      const format = formatForTrack(track);
+      if (!rootPath || !track.relative || !format) continue;
+      const operations = draft.filter((row) => row.format === format).map((row) => ({
+        format: row.format, kind: row.kind, key: row.key.trim(),
+        values: row.remove ? [] : splitRawValues(row.values),
+      } as RawChange)).filter((operation) => operation.key);
+      if (!operations.length) continue;
+      const rootChanges = byRoot.get(rootPath) ?? {};
+      rootChanges[track.relative] = [...(rootChanges[track.relative] ?? []), ...operations];
+      byRoot.set(rootPath, rootChanges);
+    }
+    return byRoot;
+  };
+
+  const askPreview = async () => {
+    const byRoot = changesByRoot();
+    if (!byRoot.size) { toast.error("Add or change a custom frame first."); return; }
+    setBusy(true);
+    try {
+      const groups = await Promise.all([...byRoot].map(async ([rootPath, changes]) => {
+        const result = await core.rawFramesPreview(rootPath, changes);
+        return result.items.map((row) => ({ root: rootPath, row }));
+      }));
+      setPreview(groups.flat());
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!preview) return;
+    const byRoot = changesByRoot();
+    const id = actions.startActivity({
+      title: "Applying custom frame edits",
+      detail: `${tracks.length} track(s) · ${draft.length} frame(s)`,
+      root: root?.path ?? "all roots",
+    });
+    setBusy(true);
+    try {
+      let changed = 0;
+      const problems: string[] = [];
+      for (const [rootPath, changes] of byRoot) {
+        const result = await core.applyEdits(rootPath, {}, null, false, false, { raw_changes: changes });
+        changed += result.changed.length;
+        for (const [path, reason] of Object.entries(result.skipped)) problems.push(`${path}: ${reason}`);
+      }
+      actions.finishActivity(id, problems.length ? "error" : "done");
+      if (problems.length) actions.appendLog(id, problems.join("\n"));
+      await actions.refreshStats();
+      onChanged();
+      setPreview(null);
+      setVersion((value) => value + 1);
+      toast.success(`Updated ${changed} track(s) · backup saved`);
+    } catch (error) {
+      actions.appendLog(id, (error as Error).message);
+      actions.finishActivity(id, "error");
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!tracks.length) return <p className="text-[12px] text-muted">Select tracks to inspect their custom frames.</p>;
+  const invalidPreview = !!preview?.some(({ row }) => !!row.error || !row.planned.length);
+  const defaultFormat = formatForTrack(tracks[0]) ?? "id3";
+  return (
+    <div className="space-y-2.5">
+      <div className="rounded-lg border border-accent-hi/30 bg-accent/15 px-2.5 py-1.5 text-[11px] text-muted">
+        User-defined TXXX, WXXX, MP4 freeform, Vorbis, APE and ASF text frames. Known fields stay in Tags;
+        every write is previewed, backed up and undoable.
+      </div>
+      {preview && (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) setPreview(null); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
+            <Dialog.Content className="glass modal-panel fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(560px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-2 p-5 focus:outline-none">
+              <Dialog.Title className="text-[15px] font-semibold">Review custom frame changes</Dialog.Title>
+              <Dialog.Description className="text-[11px] text-muted">
+                Only the planned frames below are written. Each root gets its own backup and undo record.
+              </Dialog.Description>
+              <div className="scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+                {preview.map(({ root: frameRoot, row }) => (
+                  <section key={`${frameRoot}:${row.path}`} className="rounded-lg border border-white/[.08] bg-white/[.03] p-2.5">
+                    <div className="truncate text-[11px] text-faint" title={`${frameRoot}/${row.path}`}>{frameRoot}/{row.path}</div>
+                    {row.error && <div className="mt-1 text-[11px] text-bad">{row.error}</div>}
+                    <div className="mt-1 text-[11px] text-muted">Current: {row.current.length ? row.current.map(rawLabel).join(" · ") : "none"}</div>
+                    <div className="mt-0.5 text-[11px]">Planned: {row.planned.length ? row.planned.map(rawLabel).join(" · ") : "none"}</div>
+                  </section>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button onClick={() => setPreview(null)}>Cancel</Button>
+                <Button variant="primary" disabled={invalidPreview || busy} loading={busy}
+                  onClick={() => void confirm()}>Apply frames</Button>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-wide text-faint">Custom frames</span>
+        <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => {
+          setDraft((current) => [...current, {
+            id: `new-${Date.now()}-${current.length}`, format: defaultFormat,
+            kind: RAW_KINDS[defaultFormat][0], key: "", values: "", remove: false, existing: false,
+          }]);
+          setDirty(true);
+        }}>Add frame</Button>
+      </div>
+      {!draft.length && <p className="rounded-lg border border-white/[.08] p-3 text-[11px] text-faint">No custom text frames found.</p>}
+      {draft.map((row) => (
+        <section key={row.id} className="space-y-1.5 rounded-xl border border-white/[.08] p-2.5">
+          {row.existing ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-[11px] text-muted" title={row.key}>
+                {row.format.toUpperCase()} · {row.kind} · {row.key}
+              </span>
+              <Button size="sm" variant={row.remove ? "subtle" : "danger"} icon={<Trash2 className="size-3.5" />}
+                onClick={() => update(row.id, { remove: !row.remove })}>
+                {row.remove ? "Keep" : "Remove"}
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-[1fr_1fr] gap-1.5">
+              <select value={row.format} aria-label="Custom frame format"
+                onChange={(event) => {
+                  const format = event.target.value as RawFormat;
+                  update(row.id, { format, kind: RAW_KINDS[format][0] });
+                }}
+                className="cursor-pointer rounded-lg border border-white/10 bg-white/[.05] px-2 py-1 text-[11px]">
+                {Object.keys(RAW_KINDS).map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}
+              </select>
+              <select value={row.kind} aria-label="Custom frame type"
+                onChange={(event) => update(row.id, { kind: event.target.value })}
+                className="cursor-pointer rounded-lg border border-white/10 bg-white/[.05] px-2 py-1 text-[11px]">
+                {RAW_KINDS[row.format].map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+              </select>
+              <input value={row.key} aria-label="Custom frame name" placeholder="Frame name"
+                onChange={(event) => update(row.id, { key: event.target.value })}
+                className="col-span-2 rounded-lg border border-white/10 bg-white/[.05] px-2 py-1 text-[12px] outline-none placeholder:text-faint" />
+              <Button size="sm" variant="subtle" className="col-span-2" icon={<X className="size-3.5" />}
+                onClick={() => setDraft((current) => current.filter((item) => item.id !== row.id))}>Discard frame</Button>
+            </div>
+          )}
+          {!row.remove && (
+            <input value={row.values} aria-label="Custom frame values" placeholder="Values, separated by ;"
+              onChange={(event) => update(row.id, { values: event.target.value })}
+              className="w-full rounded-lg border border-white/10 bg-white/[.05] px-2 py-1 text-[12px] outline-none placeholder:text-faint" />
+          )}
+        </section>
+      ))}
+      <div className="flex gap-2 pt-1">
+        <Button variant="primary" className="flex-1" disabled={!dirty || busy} loading={busy}
+          icon={<Braces className="size-4" />} onClick={() => void askPreview()}>Preview & apply</Button>
+        <Button onClick={() => { setVersion((value) => value + 1); setDirty(false); }}>Reset</Button>
       </div>
     </div>
   );
@@ -1027,6 +1286,7 @@ export function Inspector({ onChanged }: { onChanged: () => void }) {
         {inspectorTab === "album" && <AlbumPanel {...props} />}
         {inspectorTab === "artist" && <ArtistPanel {...props} />}
         {inspectorTab === "tags" && <TagsPanel {...props} />}
+        {inspectorTab === "raw" && <RawPanel {...props} />}
         {inspectorTab === "art" && <ArtPanel {...props} />}
         {inspectorTab === "lyrics" && <LyricsPanel {...props} />}
         {inspectorTab === "taste" && <TastePanel {...props} />}

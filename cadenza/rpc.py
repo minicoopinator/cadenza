@@ -460,6 +460,19 @@ def tags_read(params, emit):
     return rows
 
 
+@method()
+def raw_frames_read(params, emit):
+    """Read custom TXXX/WXXX/freeform/comment frames for explicit tracks."""
+    root = params["path"]
+    rows = []
+    for relative in params.get("tracks", []):
+        try:
+            rows.append({"path": relative, "frames": editor.read_raw_frames(root, relative)})
+        except editor.EditError as error:
+            rows.append({"path": relative, "frames": [], "error": str(error)})
+    return rows
+
+
 @method(heavy=True)
 def apply_edits(params, emit):
     cover = image_bytes(params)
@@ -468,19 +481,47 @@ def apply_edits(params, emit):
         cover = editor.current_cover(params["path"], first_track)
         if cover is None:
             raise RpcError("no current cover art to resize", "image")
+    raw_changes = params.get("raw_changes") or {}
+    if not isinstance(raw_changes, dict):
+        raise RpcError("raw_changes must be an object keyed by track", "edit")
     try:
         result = editor.apply(
             params["path"], params["changes"], cover=cover,
             embed=params.get("embed", True), folder=params.get("folder", False),
             max_side=params.get("max_side", editor.MAX_COVER_SIDE),
             square_crop=bool(params.get("square_crop", False)),
+            raw_edits=raw_changes,
         )
     except editor.EditError as error:
         raise RpcError(str(error), "edit") from error
     catalog.Catalog().refresh_paths(
         [str(Path(params["path"]).resolve() / path) for path in result.changed])
     return {"operation": result.operation, "changed": result.changed,
-            "skipped": result.skipped, "covers_written": result.covers_written}
+            "raw_changed": result.raw_changes, "skipped": result.skipped,
+            "covers_written": result.covers_written}
+
+
+@method()
+def raw_frames_preview(params, emit):
+    """Read-only preview of custom-frame writes, before any file is touched."""
+    raw_changes = params.get("raw_changes") or {}
+    if not isinstance(raw_changes, dict):
+        raise RpcError("raw_changes must be an object keyed by track", "edit")
+    rows = []
+    for relative, operations in raw_changes.items():
+        try:
+            current = editor.read_raw_frames(params["path"], relative)
+        except editor.EditError as error:
+            rows.append({"path": relative, "current": [], "planned": [], "error": str(error)})
+            continue
+        planned, error = [], None
+        try:
+            planned = editor.normalise_raw_edits(operations)
+        except editor.EditError as problem:
+            error = str(problem)
+            planned = []
+        rows.append({"path": relative, "current": current, "planned": planned, "error": error})
+    return {"items": rows, "total": len(rows)}
 
 
 @method()

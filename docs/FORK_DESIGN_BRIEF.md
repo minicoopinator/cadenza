@@ -1521,7 +1521,7 @@ features.
 | 9 | M6 — Knowledge graph + Music Map | done |
 | 10 | M9 — MCP client + agent workflows | done |
 | 11 | M10 — Hardening and release | done |
-| 12 | M11 — Technical backlog | queued |
+| 12 | M11 — Technical backlog | in progress (raw/custom frames) |
 
 ### M0 — Freeze the design (done)
 
@@ -1566,8 +1566,8 @@ Acceptance:
 
 **Status (2026-11-28):** core landed. The shared registry covers ~70 canonical fields with
 music/audiobook visibility, multi-value UI and per-file verified writes are tested, and the Batch
-Desk previews bulk jobs. Arbitrary raw/custom-frame editing and rename/parse-from-filename are in
-M11.
+Desk previews bulk jobs. Arbitrary raw/custom-frame editing landed as the first M11 slice;
+rename/parse-from-filename remains in M11.
 
 ---
 
@@ -1738,7 +1738,11 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
 
 ### M11 — Technical backlog (queued)
 
-- Raw/custom `TXXX`/`WXXX`/freeframe editing and filename rename/parse-from-filename.
+- ~~Raw/custom `TXXX`/`WXXX`/freeframe editing.~~ **Landed:** format-aware read, validation,
+  read-only preview, verified backup/undo writes, Inspector Custom panel, RPC read/preview/apply and
+  tests for ID3, Vorbis, MP4 freeform and ASF. Canonical fields are rejected so the registry stays
+  the single write authority.
+- Filename rename/parse-from-filename.
 - Custom regex hygiene rules and garbage scoring.
 - Synthetic 100k-track benchmark harness.
 - Freeze the chart/hotness source policy (open decision 6).

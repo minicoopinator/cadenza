@@ -309,3 +309,39 @@ def test_edits_preview_is_read_only_and_validates(monkeypatch, tmp_path, library
     }}, monkeypatch, tmp_path)[5]["result"]
     assert invalid["items"][0]["error"]
     assert invalid["items"][0]["planned"] == {}
+
+
+def test_raw_frames_read_preview_apply_and_undo(monkeypatch, tmp_path, library):
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    track = call({"id": 3, "method": "catalog_query", "params": {"page_size": 1}},
+                 monkeypatch, tmp_path)[3]["result"]["items"][0]["relative"]
+    original = (library / track).read_bytes()
+    operation = {"format": "id3", "kind": "TXXX", "key": "RPC CUSTOM", "values": ["one", "two"]}
+
+    empty = call({"id": 4, "method": "raw_frames_read", "params": {
+        "path": str(library), "tracks": [track]}}, monkeypatch, tmp_path)[4]["result"]
+    assert empty == [{"path": track, "frames": []}]
+
+    preview = call({"id": 5, "method": "raw_frames_preview", "params": {
+        "path": str(library), "raw_changes": {track: [operation]}}},
+        monkeypatch, tmp_path)[5]["result"]
+    assert preview["items"][0]["planned"] == [operation]
+    assert preview["items"][0]["error"] is None
+    assert (library / track).read_bytes() == original
+
+    applied = call({"id": 6, "method": "apply_edits", "params": {
+        "path": str(library), "changes": {}, "raw_changes": {track: [operation]}}},
+        monkeypatch, tmp_path)[6]["result"]
+    assert applied["changed"] == [track]
+    assert applied["raw_changed"] == [track]
+    assert (library / track).read_bytes() != original
+    after = call({"id": 7, "method": "raw_frames_read", "params": {
+        "path": str(library), "tracks": [track]}}, monkeypatch, tmp_path)[7]["result"]
+    assert after[0]["frames"][0]["key"] == "RPC CUSTOM"
+    assert after[0]["frames"][0]["values"] == ["one", "two"]
+
+    undone = call({"id": 8, "method": "undo"}, monkeypatch, tmp_path)[8]["result"]
+    assert undone["restored"] == 1
+    assert (library / track).read_bytes() == original

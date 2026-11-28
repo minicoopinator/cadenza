@@ -312,11 +312,36 @@ export interface TagRow {
   tags: Record<string, string>;
 }
 
+export type RawFormat = "id3" | "mp4" | "vorbis" | "ape" | "asf";
+
+export interface RawFrame {
+  format: string;
+  kind: string;
+  key: string;
+  values: string[];
+}
+
+export interface RawChange extends RawFrame {}
+
+export interface RawFrameRow {
+  path: string;
+  frames: RawFrame[];
+  error?: string | null;
+}
+
+export interface RawPreviewRow {
+  path: string;
+  current: RawFrame[];
+  planned: RawChange[];
+  error?: string | null;
+}
+
 export interface EditResult {
   operation: string;
   changed: string[];
   skipped: Record<string, string>;
   covers_written: string[];
+  raw_changed?: string[];
 }
 
 export interface OperationDetail {

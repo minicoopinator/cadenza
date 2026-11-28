@@ -102,6 +102,24 @@ ASF_ALIASES.update({
 })
 
 
+RAW_FORMATS = ("id3", "mp4", "vorbis", "ape", "asf")
+
+# A custom frame whose name is already mapped to a canonical field must use the
+# normal editor; otherwise a raw write could silently desynchronise the catalog.
+CANONICAL_RAW_KEYS = {
+    "id3": {str(key).strip().casefold() for key in ID3_TXXX}
+           | {str(key).strip().casefold() for key in ID3_FRAMES},
+    "mp4": {str(key).strip().casefold() for key in MP4_ATOMS}
+           | {str(key).strip().casefold() for key in MP4_FREEFORM},
+    "vorbis": {str(key).strip().casefold() for key in _fields.VORBIS_KEYS.values()}
+              | {str(key).strip().casefold() for key in GENERIC_ALIASES},
+    "ape": {str(key).strip().casefold() for key in _fields.APE_OVERRIDES.values()}
+           | {str(key).strip().casefold() for key in _fields.VORBIS_KEYS.values()},
+    "asf": {str(key).strip().casefold() for key in _fields.ASF_OVERRIDES.values()}
+           | {str(key).strip().casefold() for key in _fields.VORBIS_KEYS.values()},
+}
+
+
 class TagReadError(Exception):
     """A file could not be read well enough to index."""
 
@@ -296,6 +314,112 @@ def read_values(path) -> dict[str, list[str]]:
         return _vorbis_values(tags)
     except Exception as error:  # a malformed frame must not lose the whole library
         raise TagReadError(str(error)) from error
+
+
+def is_canonical_raw_key(fmt, key):
+    """True when ``key`` is already handled as a normal, catalogued field."""
+    name = str(key or "").strip().casefold()
+    if not name:
+        return False
+    if name in CANONICAL_RAW_KEYS.get(fmt, set()):
+        return True
+    # MP4 freeform names are stored as full atoms in the registry, but users type
+    # only the part after the last colon.  Check both shapes so a custom write
+    # cannot desynchronise a field the normal editor already owns.
+    return fmt == "mp4" and f"----:com.apple.itunes:{name}" in CANONICAL_RAW_KEYS["mp4"]
+
+
+def _raw_text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    if hasattr(value, "value") and not isinstance(value, (str, int, float)):
+        value = value.value
+    if isinstance(value, (list, tuple)):
+        return " ; ".join(_raw_text(item) for item in value)
+    return str(value)
+
+
+def _raw_values(values, limit=200):
+    out = []
+    for value in values if isinstance(values, (list, tuple)) else [values]:
+        text = _raw_text(value).strip()
+        if text and text not in out:
+            out.append(text[:4096])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def read_raw_frames(path):
+    """Return custom, non-registry frames as normalised plain-text operations.
+
+    Each item is ``{format, kind, key, values}``. Canonical fields are skipped so
+    the same frame can never be edited through two disagreeing code paths.
+    """
+    try:
+        audio = File(path)
+    except (MutagenError, OSError, ValueError) as error:
+        raise TagReadError(str(error)) from error
+    if audio is None:
+        raise TagReadError("unsupported audio file")
+    tags = getattr(audio, "tags", None)
+    if tags is None:
+        return []
+
+    from mutagen.apev2 import APEv2
+    from mutagen.asf import ASFTags
+    from mutagen.id3 import ID3
+    from mutagen.mp4 import MP4Tags
+
+    frames = []
+    if isinstance(tags, ID3):
+        for key, frame in tags.items():
+            kind = "TXXX" if key.startswith("TXXX:") else "WXXX" if key.startswith("WXXX:") else None
+            if kind is None:
+                continue
+            description = str(getattr(frame, "desc", "")).strip()
+            if is_canonical_raw_key("id3", description):
+                continue
+            values = (_raw_values(_frame_text(frame)) if kind == "TXXX"
+                      else _raw_values(getattr(frame, "url", "")))
+            frames.append({"format": "id3", "kind": kind,
+                           "key": description, "values": values})
+    elif isinstance(tags, MP4Tags):
+        for atom, value in tags.items():
+            atom = str(atom)
+            if not atom.startswith("----:") or atom.casefold() in CANONICAL_RAW_KEYS["mp4"]:
+                continue
+            name = atom.rsplit(":", 1)[-1].strip()
+            if not name:
+                continue
+            values = _raw_values([_mp4_text(item)
+                                  for item in (value if isinstance(value, list) else [value])])
+            frames.append({"format": "mp4", "kind": "freeform",
+                           "key": name, "values": values})
+    elif isinstance(tags, APEv2):
+        for key, value in tags.items():
+            name = str(key).strip()
+            if is_canonical_raw_key("ape", name):
+                continue
+            if getattr(value, "kind", 0) != 0:  # binary APE items are not text fields
+                continue
+            frames.append({"format": "ape", "kind": "item",
+                           "key": name, "values": _raw_values(value)})
+    elif isinstance(tags, ASFTags):
+        for key, value in tags.items():
+            name = str(key).strip()
+            if is_canonical_raw_key("asf", name):
+                continue
+            frames.append({"format": "asf", "kind": "attribute",
+                           "key": name, "values": _raw_values(value)})
+    else:
+        for key, value in tags.items():
+            name = str(key).strip()
+            if is_canonical_raw_key("vorbis", name):
+                continue
+            frames.append({"format": "vorbis", "kind": "comment",
+                           "key": name, "values": _raw_values(value)})
+    return [frame for frame in frames if frame["key"]]
 
 
 def first(values, field, default=""):

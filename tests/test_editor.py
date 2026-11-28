@@ -4,7 +4,9 @@ import subprocess
 
 import pytest
 from PIL import Image
-from mutagen.id3 import ID3
+from mutagen.asf import ASF
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3, TXXX, WXXX
 from mutagen.mp4 import MP4
 
 from cadenza import editor
@@ -15,7 +17,7 @@ def relative(library):
 
 
 def audio_template(directory, suffix):
-    codec = {"mp3": "libmp3lame", "flac": "flac", "m4a": "aac"}[suffix]
+    codec = {"mp3": "libmp3lame", "flac": "flac", "m4a": "aac", "wma": "wmav2"}[suffix]
     target = directory / f"template.{suffix}"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
                     "sine=frequency=440:duration=1", "-c:a", codec, str(target)],
@@ -164,3 +166,99 @@ def test_registry_writes_vorbis_and_mp4_fields(monkeypatch, tmp_path, suffix, ed
     found = editor.read_tags(root, relative_path)
     assert found["mb_release_id"].startswith("release-")
     assert found["genre"] == "Rock"
+
+
+def test_id3_custom_frames_roundtrip_and_undo(monkeypatch, tmp_path, library):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    track = relative(library)
+    original = (library / track).read_bytes()
+    result = editor.apply(library, {}, raw_edits={track: [
+        {"format": "id3", "kind": "TXXX", "key": "MY SOURCE", "values": ["one", "two"]},
+        {"format": "id3", "kind": "WXXX", "key": "MY URL", "values": ["https://example.org"]},
+    ]})
+    assert result.changed == [track], result.skipped
+    assert track in result.raw_changes
+    frames = {(frame["kind"], frame["key"]): frame["values"]
+              for frame in editor.read_raw_frames(library, track)}
+    assert frames[("TXXX", "MY SOURCE")] == ["one", "two"]
+    assert frames[("WXXX", "MY URL")] == ["https://example.org"]
+    tags = ID3(library / track)
+    assert [str(value) for value in tags["TXXX:MY SOURCE"].text] == ["one", "two"]
+    assert str(tags["WXXX:MY URL"].url) == "https://example.org"
+    assert editor.undo() == 1
+    assert (library / track).read_bytes() == original
+    assert editor.read_raw_frames(library, track) == []
+
+
+def test_custom_frame_delete_is_backed_up(monkeypatch, tmp_path, library):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    track = relative(library)
+    tags = ID3(library / track)
+    tags.add(TXXX(encoding=3, desc="KEEPME", text=["important"]))
+    tags.add(TXXX(encoding=3, desc="REMOVEME", text=["gone"]))
+    tags.save()
+    before = (library / track).read_bytes()
+    result = editor.apply(library, {}, raw_edits={track: [
+        {"format": "id3", "kind": "TXXX", "key": "REMOVEME", "values": []},
+    ]})
+    assert result.changed == [track], result.skipped
+    keys = [frame["key"] for frame in editor.read_raw_frames(library, track)]
+    assert keys == ["KEEPME"]
+    assert editor.undo() == 1
+    assert (library / track).read_bytes() == before
+
+
+@pytest.mark.parametrize("suffix,operation,check", [
+    ("flac",
+     {"format": "vorbis", "kind": "comment", "key": "CUSTOM_TAG", "values": ["alpha", "beta"]},
+     lambda audio: list(audio["CUSTOM_TAG"]) == ["alpha", "beta"]),
+    ("m4a",
+     {"format": "mp4", "kind": "freeform", "key": "Custom Tag", "values": ["alpha", "beta"]},
+     lambda audio: [bytes(value) for value in audio[
+         next(key for key in audio if str(key).casefold().endswith("custom tag"))]] ==
+     [b"alpha", b"beta"]),
+    ("wma",
+     {"format": "asf", "kind": "attribute", "key": "CustomThing", "values": ["alpha", "beta"]},
+     lambda audio: [str(value) for value in audio["CustomThing"]] == ["alpha", "beta"]),
+])
+def test_format_specific_custom_frames(monkeypatch, tmp_path, suffix, operation, check):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    root = tmp_path / "root"
+    root.mkdir()
+    shutil.copy2(audio_template(tmp_path, suffix), root / f"song.{suffix}")
+    relative_path = f"song.{suffix}"
+    result = editor.apply(root, {}, raw_edits={relative_path: [operation]})
+    assert result.changed == [relative_path], result.skipped
+    audio = {"flac": FLAC, "m4a": MP4, "wma": ASF}[suffix](root / relative_path)
+    assert check(audio)
+    frames = editor.read_raw_frames(root, relative_path)
+    matching = [frame for frame in frames if frame["key"].casefold() == operation["key"].casefold()]
+    assert len(matching) == 1
+    assert matching[0]["format"] == operation["format"]
+    assert matching[0]["values"] == operation["values"]
+
+
+def test_custom_frame_validation_blocks_canonical_and_malformed_writes():
+    with pytest.raises(editor.EditError, match="normal field"):
+        editor.normalise_raw_edit({"format": "id3", "kind": "TXXX", "key": "artist", "values": ["x"]})
+    with pytest.raises(editor.EditError, match="normal field"):
+        editor.normalise_raw_edit({"format": "mp4", "kind": "freeform",
+                                   "key": "MusicBrainz Track Id", "values": ["x"]})
+    with pytest.raises(editor.EditError, match="unsupported custom frame"):
+        editor.normalise_raw_edit({"format": "mp3", "kind": "TXXX", "key": "X", "values": ["x"]})
+    with pytest.raises(editor.EditError, match="control character"):
+        editor.normalise_raw_edit({"format": "vorbis", "kind": "comment", "key": "A\nB", "values": ["x"]})
+    with pytest.raises(editor.EditError, match="one URL"):
+        editor.normalise_raw_edit({"format": "id3", "kind": "WXXX", "key": "URL",
+                                   "values": ["https://a.test", "https://b.test"]})
+    with pytest.raises(editor.EditError, match="duplicate"):
+        editor.normalise_raw_edits([
+            {"format": "vorbis", "kind": "comment", "key": "X", "values": ["a"]},
+            {"format": "vorbis", "kind": "comment", "key": "x", "values": ["b"]},
+        ])
+
+
+def test_custom_frame_path_escape_is_rejected(tmp_path, library):
+    with pytest.raises(editor.EditError):
+        editor.apply(library, {}, raw_edits={"../outside.mp3": [
+            {"format": "id3", "kind": "TXXX", "key": "X", "values": ["x"]}]})

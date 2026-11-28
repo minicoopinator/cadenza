@@ -46,6 +46,7 @@ def default_backup_root():
 class EditResult:
     operation: str
     changed: list = field(default_factory=list)
+    raw_changes: list = field(default_factory=list)
     skipped: dict = field(default_factory=dict)   # relative path -> reason
     covers_written: list = field(default_factory=list)
     backup: Path = None
@@ -78,6 +79,18 @@ def read_tags(root, relative):
     except PathEscape as error:
         raise EditError(str(error)) from error
     return _read_all_tags(audio_path)
+
+
+def read_raw_frames(root, relative):
+    """Custom frames for one track, with library paths checked like every read."""
+    try:
+        audio_path, _ = safe_relative(root, relative, "track")
+    except PathEscape as error:
+        raise EditError(str(error)) from error
+    try:
+        return tag_io.read_raw_frames(audio_path)
+    except tag_io.TagReadError as error:
+        raise EditError(str(error)) from error
 
 
 def scan_tracks(root):
@@ -256,6 +269,126 @@ def normalise_edit(key, value):
     return list(_normalise_edit(key, value))
 
 
+# Raw/custom frames are deliberately separate from the registry: their names are
+# user-chosen, so they need validation instead of a static FieldDef.
+RAW_KINDS = {
+    "id3": ("TXXX", "WXXX"),
+    "mp4": ("freeform",),
+    "vorbis": ("comment",),
+    "ape": ("item",),
+    "asf": ("attribute",),
+}
+RAW_MAX_KEY = 200
+RAW_MAX_VALUES = 50
+RAW_MAX_VALUE = 4096
+
+
+def normalise_raw_edit(operation):
+    """Validate one custom-frame write without touching a file."""
+    if not isinstance(operation, dict):
+        raise EditError("a raw frame must be an object")
+    fmt = str(operation.get("format", "")).strip().casefold()
+    raw_kind = str(operation.get("kind", "")).strip()
+    kind = raw_kind.upper() if raw_kind.upper() in ("TXXX", "WXXX") else raw_kind.casefold()
+    if fmt not in RAW_KINDS or kind not in RAW_KINDS[fmt]:
+        raise EditError(f"unsupported custom frame type: {fmt}/{kind}")
+    key = str(operation.get("key") or operation.get("desc") or "").strip()
+    if not key or len(key) > RAW_MAX_KEY:
+        raise EditError(f"custom frame name must be 1–{RAW_MAX_KEY} characters")
+    if any(ord(character) < 32 or ord(character) == 127 for character in key):
+        raise EditError("custom frame name contains a control character")
+    if kind == "freeform" and ":" in key:
+        raise EditError("MP4 freeform names cannot contain ':'")
+    if kind == "comment" and "=" in key:
+        raise EditError("Vorbis comment names cannot contain '='")
+    if tag_io.is_canonical_raw_key(fmt, key):
+        raise EditError(f"'{key}' is a normal field; use the standard editor")
+    values = operation.get("values")
+    if values is None and "value" in operation:
+        values = [operation["value"]]
+    if isinstance(values, (str, int, float)):
+        values = [values]
+    if not isinstance(values, (list, tuple)):
+        raise EditError("custom frame values must be a list")
+    if len(values) > RAW_MAX_VALUES:
+        raise EditError(f"a custom frame can hold at most {RAW_MAX_VALUES} values")
+    cleaned = []
+    for value in values:
+        text = str(value).strip()
+        if any(ord(character) < 32 and character not in "\t" for character in text):
+            raise EditError("custom frame values cannot contain control characters")
+        if len(text) > RAW_MAX_VALUE:
+            raise EditError(f"custom frame values must be at most {RAW_MAX_VALUE} characters")
+        if text and text not in cleaned:
+            cleaned.append(text)
+    if kind == "WXXX" and len(cleaned) > 1:
+        raise EditError("a WXXX frame holds one URL")
+    return {"format": fmt, "kind": kind, "key": key, "values": cleaned}
+
+
+def normalise_raw_edits(operations):
+    """Validate a batch, rejecting duplicate targets before any file is touched."""
+    normalised, seen = [], set()
+    for operation in operations or []:
+        item = normalise_raw_edit(operation)
+        identity = (item["format"], item["kind"], item["key"].casefold())
+        if identity in seen:
+            raise EditError(f"duplicate custom frame: {item['key']}")
+        seen.add(identity)
+        normalised.append(item)
+    return normalised
+
+
+def _write_raw_edits(tags, path, operations):
+    """Apply validated custom-frame operations to an open Mutagen tag object."""
+    if not operations:
+        return
+    from mutagen.apev2 import APEv2
+    from mutagen.asf import ASFTags
+    from mutagen.id3 import ID3, TXXX, WXXX
+    from mutagen.mp4 import MP4FreeForm, MP4Tags
+
+    expected = {"id3": ID3, "mp4": MP4Tags, "ape": APEv2, "asf": ASFTags}
+    for item in operations:
+        fmt, kind, key, values = (item["format"], item["kind"], item["key"], item["values"])
+        wanted = expected.get(fmt)
+        if wanted is not None and not isinstance(tags, wanted):
+            raise EditError(f"{path.name} cannot hold {fmt.upper()} custom frames")
+        if wanted is None and isinstance(tags, (ID3, MP4Tags, APEv2, ASFTags)):
+            raise EditError(f"{path.name} cannot hold Vorbis custom comments")
+        if fmt == "id3":
+            if kind == "TXXX":
+                tags.delall(f"TXXX:{key}")
+                if values:
+                    tags.add(TXXX(encoding=3, desc=key, text=values))
+            else:
+                tags.delall(f"WXXX:{key}")
+                if values:
+                    tags.add(WXXX(encoding=3, desc=key, url=values[0]))
+        elif fmt == "mp4":
+            atom = f"----:com.apple.iTunes:{key}"
+            if values:
+                tags[atom] = [MP4FreeForm(value.encode("utf-8")) for value in values]
+            elif atom in tags:
+                del tags[atom]
+        elif fmt == "ape":
+            if values:
+                tags[key] = list(values)
+            elif key in tags:
+                del tags[key]
+        elif fmt == "asf":
+            if values:
+                tags[key] = list(values)
+            elif key in tags:
+                del tags[key]
+        else:
+            name = key.upper()
+            if values:
+                tags[name] = list(values)
+            elif name in tags:
+                del tags[name]
+
+
 def _pair_values(edits, existing, number_field, total_field):
     """Merge edited number/total halves into physical (number, total) rows."""
     numbers = edits.get(number_field)
@@ -276,12 +409,13 @@ def _pair_values(edits, existing, number_field, total_field):
     return rows
 
 
-def _write_fields(path, edits):
+def _write_fields(path, edits, raw_edits=None):
     """Write every editable field through format-native keys.
 
     ``edits`` maps canonical field names to lists of strings; an empty list deletes
     the tag.  Pair fields (track/disc number and total) are combined into the single
-    physical frame/atom where the container requires it.
+    physical frame/atom where the container requires it. ``raw_edits`` holds already
+    validated custom-frame operations from :func:`normalise_raw_edits`.
     """
     from mutagen import File
     from mutagen.id3 import ID3, Frames, TXXX
@@ -303,6 +437,7 @@ def _write_fields(path, edits):
             raise EditError(f"can't add tags to {path.name}: {error}") from error
         tags = audio.tags
 
+    _write_raw_edits(tags, path, raw_edits or [])
     try:
         existing = tag_io.read_values(path)
     except Exception:
@@ -436,13 +571,24 @@ def _values_match(field, expected, found):
     return expected == actual
 
 
-def _verify(temp, changes, cover):
+def _verify(temp, changes, cover, raw_changes=None):
     audio = _open_easy(temp)
     found_values = tag_io.read_values(temp)
     for key, expected in changes.items():
         if not _values_match(key, expected, found_values):
             raise EditError(f"verification failed for {key}: wrote {expected!r}, "
                             f"read {found_values.get(key, [])!r}")
+    if raw_changes:
+        found_raw = tag_io.read_raw_frames(temp)
+        for item in raw_changes:
+            matches = [frame["values"] for frame in found_raw
+                       if frame["format"] == item["format"]
+                       and frame["kind"] == item["kind"]
+                       and frame["key"].casefold() == item["key"].casefold()]
+            current = matches[0] if matches else []
+            if item["values"] != current:
+                raise EditError(f"verification failed for custom frame {item['key']}: "
+                                f"wrote {item['values']!r}, read {current!r}")
     if audio.info is None or audio.info.length <= 0:
         raise EditError("verification failed: the audio stream no longer reads")
     if cover is not None and art.chosen_picture(art.embedded_pictures(temp)) is None:
@@ -465,14 +611,16 @@ def _write_manifest(backup_dir, manifest):
 
 
 def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=None,
-          max_side=MAX_COVER_SIDE, square_crop=False, cover_for=None):
+          max_side=MAX_COVER_SIDE, square_crop=False, cover_for=None, raw_edits=None):
     """changes: {relative path: {field: new value}}. cover: image bytes for the *same set of
     files* (the keys of `changes`, or pass `files=` via changes with empty dicts).
     cover_for: optional {relative path: image bytes} when each file needs its own art.
-    Returns EditResult. Nothing is replaced unless its copy verified."""
+    raw_edits: {relative path: [custom frame operations]}. Returns EditResult. Nothing is
+    replaced unless its copy verified."""
     root = Path(root)
     changes = changes or {}
-    if not changes:
+    raw_edits = raw_edits or {}
+    if not changes and not raw_edits:
         raise EditError("no files selected")
     # Several relative strings can name the same file ("./track.mp3", symlinks, repeated
     # RPC entries). Edit it once with all requested fields, so one undo restores it fully.
@@ -480,8 +628,12 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
     try:
         for relative, fields in changes.items():
             candidate, safe = safe_relative(root, relative, "track")
-            entry = merged.setdefault(str(candidate), (candidate, safe, {}))
+            entry = merged.setdefault(str(candidate), (candidate, safe, {}, []))
             entry[2].update(fields)
+        for relative, frame_operations in raw_edits.items():
+            candidate, safe = safe_relative(root, relative, "track")
+            entry = merged.setdefault(str(candidate), (candidate, safe, {}, []))
+            entry[3].extend(frame_operations or [])
     except PathEscape as error:
         raise EditError(str(error)) from error
     checked = list(merged.values())
@@ -503,10 +655,11 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
     result = EditResult(operation, backup=backup_dir)
     manifest = {"root": str(root), "files": [], "created": [], "replaced_covers": []}
 
-    for index, (original, relative, fields) in enumerate(checked):
+    for index, (original, relative, fields, raw_operations) in enumerate(checked):
         try:
             edits = {}
             inferred_totals = {}
+            raw_ops = normalise_raw_edits(raw_operations)
             for key, value in fields.items():
                 raw_values = value if isinstance(value, (list, tuple)) else [value]
                 if key in ("tracknumber", "discnumber"):
@@ -528,16 +681,16 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
             result.skipped[relative] = "no current cover art to resize"
             continue
         file_jpeg = per_cover[str(original)] if per_cover is not None else jpeg
-        if per_cover is not None and file_jpeg is None and not edits:
+        if per_cover is not None and file_jpeg is None and not edits and not raw_ops:
             result.skipped[relative] = "no current cover art to resize"
             continue
         embeds = file_jpeg is not None and embed
-        if not edits and not embeds:
+        if not edits and not raw_ops and not embeds:
             continue
         if embeds and original.suffix.lower() not in EMBED_SUFFIXES:
             result.skipped[relative] = f"can't embed art in {original.suffix} (folder cover still applies)"
             embeds = False
-            if not edits:
+            if not edits and not raw_ops:
                 continue
         temp = original.with_name(f".cadenza-tmp-{uuid.uuid4().hex[:8]}{original.suffix}")
         try:
@@ -545,13 +698,15 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
             manifest["files"].append({"path": relative, "backup": str(saved.relative_to(backup_dir))})
             _write_manifest(backup_dir, manifest)
             shutil.copy2(original, temp)
-            if edits:
-                _write_fields(temp, edits)
+            if edits or raw_ops:
+                _write_fields(temp, edits, raw_edits=raw_ops)
             if embeds:
                 _embed_cover(temp, file_jpeg)
-            _verify(temp, edits, file_jpeg if embeds else None)
+            _verify(temp, edits, file_jpeg if embeds else None, raw_changes=raw_ops)
             os.replace(temp, original)
             result.changed.append(relative)
+            if raw_ops:
+                result.raw_changes.append(relative)
         except Exception as error:
             result.skipped[relative] = str(error)
         finally:
@@ -559,7 +714,7 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
                 temp.unlink()
 
     if jpeg is not None and folder:
-        for folder_index, directory in enumerate(dict.fromkeys(Path(r).parent for _, r, _ in checked)):
+        for folder_index, directory in enumerate(dict.fromkeys(Path(r).parent for _, r, _, _ in checked)):
             relative_cover = (directory / FOLDER_COVER).as_posix()
             try:
                 folder_path = root / directory

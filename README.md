@@ -282,8 +282,10 @@ the Batch Desk with scope insights, the Music Map with sourced edges and playabl
 external MCP client with agent workflows and audited, undoable writes. M10 hardening is complete:
 cover detection/backfill, compilation credits, explicit dislike, profile layout/links and Music Map
 readability were fixed, with cross-platform CI, installer smoke tests and documented performance
-baselines. Next, the technical backlog covers raw/custom frames, rename, custom regex rules, portable
-backup format and optional Last.fm/Discogs/AcoustID adapters.
+baselines. M11 has started with raw/custom text-frame editing: the Inspector now reads, previews,
+backs up and undo-writes user-defined TXXX, WXXX, MP4 freeform, Vorbis, APE and ASF frames, while
+known fields stay in the Tags panel. The rest of the backlog covers rename/parse-from-filename,
+custom regex rules, portable backup format and optional Last.fm/Discogs/AcoustID adapters.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 
