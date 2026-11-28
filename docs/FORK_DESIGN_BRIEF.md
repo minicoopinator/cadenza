@@ -111,14 +111,14 @@ The current repository is GPL-3.0-or-later and vendors GPL firmware code. The fo
 │  metadata.py    external providers + provenance          │
 │  graph.py       nodes/edges/path finding                 │
 │  curator.py     two-seed and natural-language playlists  │
-│  playerctl.py   queue/playback state bridge              │
+│  playerctl.py   optional native mpv playback provider    │
 │  mcp_server.py  safe MCP tool surface                    │
 └───────────────┬───────────────────────────┬──────────────┘
                 ▼                           ▼
 ┌───────────────────────┐     ┌────────────────────────────┐
 │ Local catalog.db      │     │ Audio playback provider    │
-│ SQLite + FTS5 + vec   │     │ WebAudio first, native     │
-│ files/tags/facts/     │     │ libmpv/libVLC later        │
+│ SQLite + FTS5 + vec   │     │ HTML audio + mpv satellite │
+│ files/tags/facts/     │     │ (libVLC still deferred)    │
 │ graph/taste/history   │     └────────────────────────────┘
 └───────────────────────┘
 ```
@@ -469,6 +469,20 @@ Changing folder/root must never trigger a full library re-read. It should:
 | UI frame budget | 60 fps typical, no blocking main thread |
 
 Targets are initial product goals and must be benchmarked with a synthetic library before UI work is finalized.
+
+### Benchmark log
+
+- **Full USB library** (`/run/media/mat/500GB/Albums`, 47,069 MP3 files, ~335 GB): the first
+  full scan ran for the whole 1,800 s tool window and was terminated before it finished. At that
+  point the catalog had one root and zero files because a scan committed only after walking the
+  entire root. `catalog.SCAN_COMMIT_BATCH` now commits every 500 files so long scans leave
+  resumable progress, and a regression test simulates an interruption mid-scan. A complete
+  wall-clock measurement of this library is still outstanding.
+- **Native playback spike** (2026-11-28): mpv 0.42.0 (conda-forge) controlled over a local UNIX
+  JSON IPC socket answered `loadfile`, `get_property(duration/time-pos/volume/pause)`, `seek`,
+  `set_property` and `quit`. `cadenza/playerctl.py` uses that path, and a browser smoke test
+  played a real catalog track, polled position, paused, skipped, and confirmed the skip was
+  written to the catalog through the existing feedback RPC. HTML audio remains the default.
 
 ---
 

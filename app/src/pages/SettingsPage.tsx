@@ -1,4 +1,4 @@
-import { Database, ExternalLink, FolderOpen, Moon, RotateCcw, Settings, Sun, Trash2 } from "lucide-react";
+import { Database, ExternalLink, FolderOpen, Headphones, Moon, RotateCcw, Settings, Sun, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { McpPanel } from "../components/McpPanel";
@@ -11,9 +11,13 @@ export function SettingsPage() {
   const [models, setModels] = useState<string[]>([]);
   const [database, setDatabase] = useState("");
   const [removeRoot, setRemoveRoot] = useState<number | null>(null);
+  const [nativeAvailable, setNativeAvailable] = useState(false);
 
   useEffect(() => {
     void core.ping().then((answer) => setDatabase(answer.database)).catch(() => {});
+    void core.playerStatus()
+      .then((state) => setNativeAvailable(state.available))
+      .catch(() => setNativeAvailable(false));
   }, []);
 
   const fetchModels = async () => {
@@ -72,6 +76,19 @@ export function SettingsPage() {
             title="Light theme" detail={theme === "light" ? "Using the light palette" : "Using the dark palette"} />
           <Switch checked={vibrant} onChange={setVibrant}
             title="Window effects" detail="Use Mica, acrylic or vibrancy when the operating system provides it" />
+        </section>
+
+        <section className="rounded-2xl border border-white/[.08] bg-white/[.025] p-4">
+          <h2 className="mb-1 flex items-center gap-2 text-[14px] font-semibold"><Headphones className="size-4 text-accent-hi" />Playback engine</h2>
+          <p className="mb-2 text-[11.5px] text-muted">The browser provider works everywhere. mpv is an optional local satellite for formats the browser cannot decode; the catalog remains the source of truth for metadata and listening history.</p>
+          <Switch checked={settings.playback === "native"} onChange={(enabled) => {
+            if (enabled && !nativeAvailable) {
+              toast.error("mpv is not installed. Set CADENZA_MPV to its executable and restart the core.");
+              return;
+            }
+            setSettings({ ...settings, playback: enabled ? "native" : "html" });
+          }} title="Native mpv provider"
+            detail={nativeAvailable ? "mpv found on this machine" : "mpv not found; HTML audio stays active"} />
         </section>
 
         <section className="rounded-2xl border border-white/[.08] bg-white/[.025] p-4">

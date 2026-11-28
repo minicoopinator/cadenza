@@ -22,6 +22,7 @@ export interface Settings {
   imageApiKey: string;
   imageModel: string;
   imagePrompt: string;
+  playback: "html" | "native";
 }
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -36,9 +37,10 @@ const savedSettings: Settings = (() => {
       imageApiKey: parsed.imageApiKey ?? "",
       imageModel: parsed.imageModel ?? "",
       imagePrompt: parsed.imagePrompt ?? "",
+      playback: parsed.playback === "native" ? "native" : "html",
     };
   } catch {
-    return { imageBaseUrl: "", imageApiKey: "", imageModel: "", imagePrompt: "" };
+    return { imageBaseUrl: "", imageApiKey: "", imageModel: "", imagePrompt: "", playback: "html" };
   }
 })();
 

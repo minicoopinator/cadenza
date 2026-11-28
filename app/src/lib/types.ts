@@ -210,6 +210,18 @@ export interface PristineApplyResult {
   skipped: Record<string, string>;
 }
 
+export interface PlayerStatus {
+  backend: string;
+  available: boolean;
+  running: boolean;
+  playing: boolean;
+  path: string;
+  position: number;
+  duration: number;
+  volume: number;
+  events: Array<{ event: string; reason?: string }>;
+}
+
 export interface McpApproval {
   id: string;
   created_ns: number;

@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (__version__, ai_art, catalog, cleanup, core, editor, lyrics,
-               mcp_server, playlists, pristine)
+               mcp_server, playlists, playerctl, pristine)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -433,6 +433,68 @@ def pristine_apply(params, emit):
     except Exception as error:  # the files are already changed and backed up
         emit(f"Catalog refresh skipped: {error}")
     return result
+
+
+# ---- native playback provider --------------------------------------------------------------
+
+def library_path(raw):
+    """Resolve a renderer-supplied path and keep it inside a configured root."""
+    try:
+        target = Path(str(raw)).expanduser().resolve(strict=True)
+    except (OSError, ValueError) as error:
+        raise RpcError(str(error), "path") from error
+    for root in catalog.Catalog().list_roots():
+        try:
+            if target.is_relative_to(Path(root["path"]).resolve()):
+                return target
+        except OSError:
+            continue
+    raise RpcError("track is outside the library", "path")
+
+
+@method()
+def player_status(params, emit):
+    """Report mpv availability without starting it. HTML audio is the fallback."""
+    return playerctl.controller().status()
+
+
+@method()
+def player_play(params, emit):
+    target = library_path(params["path"])
+    try:
+        return playerctl.controller().play(target, float(params.get("start", 0)))
+    except playerctl.PlayerError as error:
+        raise RpcError(str(error), "player") from error
+
+
+@method()
+def player_pause(params, emit):
+    try:
+        return playerctl.controller().pause(bool(params.get("paused", True)))
+    except playerctl.PlayerError as error:
+        raise RpcError(str(error), "player") from error
+
+
+@method()
+def player_seek(params, emit):
+    try:
+        return playerctl.controller().seek(float(params["seconds"]),
+                                           bool(params.get("absolute", True)))
+    except (playerctl.PlayerError, KeyError, ValueError) as error:
+        raise RpcError(str(error), "player") from error
+
+
+@method()
+def player_volume(params, emit):
+    try:
+        return playerctl.controller().set_volume(float(params["level"]))
+    except (playerctl.PlayerError, KeyError, ValueError) as error:
+        raise RpcError(str(error), "player") from error
+
+
+@method()
+def player_stop(params, emit):
+    return playerctl.controller().stop()
 
 
 # ---- MCP surface --------------------------------------------------------------------------

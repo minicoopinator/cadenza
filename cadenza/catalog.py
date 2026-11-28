@@ -19,6 +19,8 @@ from . import tag_io
 
 PARSER_VERSION = "cadenza-1"
 DEFAULT_DB_NAME = "catalog.sqlite3"
+# Commit periodically during a large scan so an interrupted run keeps its work.
+SCAN_COMMIT_BATCH = 500
 TASTE_FIELDS = ("favorite", "liked", "play_count", "skip_count", "last_played_ns")
 
 
@@ -342,6 +344,11 @@ class Catalog:
         for path in tag_io.visible_files(root_path):
             seen.add(str(path))
             parsed += 1
+            if (parsed - 1) % SCAN_COMMIT_BATCH == 0:
+                # Commit the previous batch before reading the next file. A 47k-file
+                # library takes long enough that losing all work on interruption is
+                # unacceptable; incremental scans reuse these rows.
+                db.commit()
             if progress and parsed % 500 == 0:
                 progress(f"Checked {parsed:,} files in {root_path.name}…")
             row = existing.get(str(path))

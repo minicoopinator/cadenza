@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from cadenza import catalog
 
 from make_test_library import build
@@ -22,6 +24,26 @@ def test_first_scan_indexes_everything_and_second_scan_reuses(monkeypatch, tmp_p
     assert second["parsed"] == 0
     assert second["reused"] == 12
     assert store.stats()["tracks"] == 12
+
+
+def test_interrupted_scan_keeps_committed_batches(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    monkeypatch.setattr(catalog, "SCAN_COMMIT_BATCH", 3)
+    original = catalog.tag_io.read_track_info
+    calls = 0
+
+    def flaky(path, root=None):
+        nonlocal calls
+        calls += 1
+        if calls == 7:
+            raise KeyboardInterrupt("simulated interruption")
+        return original(path, root=root)
+
+    monkeypatch.setattr(catalog.tag_io, "read_track_info", flaky)
+    with pytest.raises(KeyboardInterrupt):
+        store.scan()
+    # Two complete batches were committed; the uncommitted third one is lost.
+    assert catalog.Catalog().stats()["tracks"] == 6
 
 
 def test_adding_two_files_only_parses_two(monkeypatch, tmp_path, library):

@@ -4,8 +4,8 @@ import type {
   BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview, CoverResizeOptions,
   CoverSource, EditResult, HygieneScan, ImageGenerateOptions, ImageModelResult, LibraryData,
   LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState,
-  McpApproval, McpAudit, McpServerConfig, OperationDetail, PristineApplyResult, PristineScan,
-  Root, ScanReport, TagRow,
+  McpApproval, McpAudit, McpServerConfig, OperationDetail, PlayerStatus, PristineApplyResult,
+  PristineScan, Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -159,6 +159,13 @@ export const core = {
   stats: () => call<CatalogStats>("catalog_stats"),
   trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean }) =>
     call<Record<string, unknown>>("track_feedback", { path, ...signals }),
+
+  playerStatus: () => call<PlayerStatus>("player_status", {}),
+  playerPlay: (path: string, start = 0) => call<PlayerStatus>("player_play", { path, start }),
+  playerPause: (paused: boolean) => call<PlayerStatus>("player_pause", { paused }),
+  playerSeek: (seconds: number, absolute = true) => call<PlayerStatus>("player_seek", { seconds, absolute }),
+  playerVolume: (level: number) => call<PlayerStatus>("player_volume", { level }),
+  playerStop: () => call<PlayerStatus>("player_stop", {}),
 
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>

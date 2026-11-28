@@ -55,8 +55,11 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
 - Build `.m3u8` playlists by searching the catalog, adding tracks, reordering and saving. Existing
   playlists can be reopened and edited; entries pointing at missing files are flagged.
 - A bottom player bar queues tracks from the library or a playlist and records plays, skips and
-  likes back into the catalog. Preview playback currently uses the platform's HTML audio element;
-  a native provider is planned for formats the browser cannot decode.
+  likes back into the catalog. It has two providers: the platform's HTML audio element (default),
+  and an optional native mpv satellite for formats the browser cannot decode. Enable mpv in
+  **Settings → Playback engine**; point `CADENZA_MPV` at the executable if it is not on `PATH`.
+  mpv only decodes audio: metadata, progress and listening history stay in the catalog. Seeking,
+  volume and pause work through the same transport-independent controls.
 
 ### Hygiene and activity
 
