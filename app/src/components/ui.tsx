@@ -95,9 +95,9 @@ export function ViewToggle({ value, columns, onChange, onCycleColumns }: {
 export function Chip({ label, value, tone }: { label: string; value: ReactNode; tone?: "good" | "warn" | "bad" }) {
   const color = { good: "text-good", warn: "text-warn", bad: "text-bad" }[tone ?? "good"];
   return (
-    <div className="rounded-2xl border border-white/[.09] bg-white/[.055] px-4 py-3 min-w-0">
-      <div className="text-muted text-[11.5px] mb-0.5">{label}</div>
-      <div className={clsx("text-[15px] font-semibold truncate", tone ? color : "text-text")}>{value}</div>
+    <div className="flex min-w-0 items-baseline gap-1.5 rounded-lg border border-white/[.08] bg-white/[.04] px-2.5 py-1">
+      <span className="shrink-0 text-[10px] uppercase tracking-wide text-faint">{label}</span>
+      <span className={clsx("truncate text-[12.5px] font-semibold tabular-nums", tone ? color : "text-text")}>{value}</span>
     </div>
   );
 }

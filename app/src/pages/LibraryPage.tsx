@@ -533,7 +533,7 @@ export function LibraryPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           <Chip label="Tracks" value={Number(stats?.tracks ?? 0).toLocaleString()} />
           <Chip label="Artists" value={Number(stats?.artists ?? 0).toLocaleString()} />
           <Chip label="Albums" value={Number(stats?.albums ?? 0).toLocaleString()} />
