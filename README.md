@@ -289,8 +289,10 @@ filename-to-tag parsing with the same read-only preview, collision checks, backu
 undo; renames update catalog rows in place so likes, play counts and graph identity survive.
 The Hygiene page now includes saved local regex rules and a deterministic garbage-score filter:
 each rule proposes a value change that is always shown as a read-only diff before it is written
-through the normal tag editor, with one backup and one undo per batch. The rest of the backlog
-covers a portable backup format and optional Last.fm/Discogs/AcoustID adapters.
+through the normal tag editor, with one backup and one undo per batch. Opt-in Last.fm, Discogs and
+AcoustID adapters are off by default: keys are `{env:NAME}` placeholders only, lookups are explicit
+and cached with full provenance, and any tag change is previewed as a diff before an approved write.
+The rest of the backlog covers a portable backup/restore format.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

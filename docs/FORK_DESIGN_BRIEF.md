@@ -1569,8 +1569,9 @@ music/audiobook visibility, multi-value UI and per-file verified writes are test
 Desk previews bulk jobs. Arbitrary raw/custom-frame editing landed as the first M11 slice;
 template-based rename and filename-to-tag parsing landed next with read-only previews, collision
 checks, one backup/undo per batch and in-place catalog path reconciliation. Custom regex rules
-and garbage scoring landed next with a local rule store and read-only diff previews. A portable
-backup format and optional provider adapters remain in M11.
+and garbage scoring landed next with a local rule store and read-only diff previews. Optional
+Last.fm/Discogs/AcoustID adapters landed next, off by default with env-only keys, cached provenance
+and preview-before-apply tag mapping. A portable backup format remains in M11.
 
 ---
 
@@ -1759,7 +1760,11 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
 - Synthetic 100k-track benchmark harness.
 - Freeze the chart/hotness source policy (open decision 6).
 - Portable catalog backup/restore format (open decision 9).
-- Optional Last.fm/Discogs/AcoustID adapters; audio analysis stays off by default.
+- ~~Optional Last.fm/Discogs/AcoustID adapters; audio analysis stays off by default.~~ **Landed:**
+  `providers.py` adapters are disabled by default, accept only `{env:NAME}` key placeholders, reject
+  literal secrets, and cache every attributed result with source URL/fetched time/license. Searches
+  are read-only; a selected result is mapped onto writable registry fields and shown as an old → new
+  diff before the normal editor writes it with one backup and one undo. Audio analysis stays off.
 
 ## 21. Testing strategy
 
@@ -1809,7 +1814,8 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
 5. ~~Initial MCP protocol target.~~ **Resolved: local stdio, read-only by default, host identity
    logged but never trusted for authorization.**
 6. Chart/hotness source policy.
-7. ~~Optional Last.fm/Discogs/AcoustID keys in v1.~~ **Resolved: no, adapters only.**
+7. ~~Optional Last.fm/Discogs/AcoustID keys in v1.~~ **Resolved: no, adapters only.** Adapters use
+   `{env:NAME}` placeholders only; literal keys are rejected on save.
 8. ~~Audio analysis in v1.~~ **Resolved: optional/off by default.**
 9. App data directory and catalog backup format. **Current implementation:** `~/.cadenza` or
    `$CADENZA_HOME`, SQLite WAL catalog plus one backup folder per operation with a manifest; a
@@ -1846,6 +1852,9 @@ No UI redesign, AI integration, MCP surface, or playback work should begin befor
 - Wikimedia API etiquette: <https://www.mediawiki.org/wiki/API:Etiquette>
 - Wikidata SPARQL query service: <https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service>
 - LRCLIB API docs: <https://lrclib.net/docs>
+- Last.fm API terms: <https://www.last.fm/api/tos>
+- Discogs API terms: <https://www.discogs.com/developers#page:home,header:home-general-information>
+- AcoustID API docs: <https://acoustid.org/api>
 - MCP introduction: <https://modelcontextprotocol.io/introduction>
 - MCP architecture: <https://modelcontextprotocol.io/docs/concepts/architecture>
 - OpenCode MCP servers: <https://opencode.ai/docs/mcp-servers>

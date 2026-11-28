@@ -9,6 +9,7 @@ import type {
   GraphDegrees, GraphExplanation, GraphMode, GraphNeighbors, GraphNode, GraphPathTracks,
   GraphPaths, GraphRebuild, GraphSummary,
   LibraryData, LibraryFolders, LibraryKind, MetadataSource,
+  MetadataProvider, ProviderPreview, ProviderSearchResult,
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit,
   McpConfigExport, McpServerOverview, McpToolItem, AgentOperation,
@@ -185,6 +186,17 @@ export const core = {
       refresh: options.refresh ?? false }, options.onProgress),
   metadataArtist: (artist: string, options: { refresh?: boolean; onProgress?: Progress } = {}) =>
     call<ArtistMetadata>("metadata_artist", { artist, refresh: options.refresh ?? false }, options.onProgress),
+  metadataProviders: () => call<{ items: MetadataProvider[] }>("metadata_providers_list", {}),
+  metadataProviderSave: (name: string, enabled: boolean, config: { key?: string }) =>
+    call<MetadataProvider>("metadata_provider_save", { name, enabled, config }),
+  metadataProviderSearch: (name: string, query: string, onProgress?: Progress) =>
+    call<ProviderSearchResult>("metadata_search_provider", { name, query }, onProgress),
+  metadataProviderCached: (name: string, query: string) =>
+    call<ProviderSearchResult | null>("metadata_provider_cached", { name, query }),
+  metadataProviderPreview: (name: string, query: string, itemId: string,
+    path: string, tracks: string[]) =>
+    call<ProviderPreview>("metadata_provider_preview",
+      { name, query, item_id: itemId, path, tracks }),
   artistProfile: (artist: string, libraryKind?: LibraryKind) =>
     call<ArtistProfile>("artist_profile", { artist, ...(libraryKind ? { library_kind: libraryKind } : {}) }),
   albumProfile: (artist: string, album: string, libraryKind?: LibraryKind) =>

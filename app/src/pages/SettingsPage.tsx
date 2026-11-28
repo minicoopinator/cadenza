@@ -2,6 +2,7 @@ import { Database, ExternalLink, FolderOpen, Headphones, Moon, RotateCcw, Settin
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { McpPanel } from "../components/McpPanel";
+import { ProviderSettingsPanel } from "../components/ProviderSettingsPanel";
 import { Button, ConfirmDialog, Glass, Switch } from "../components/ui";
 import { core } from "../lib/core";
 import { useStore, type Settings as SettingsValues } from "../lib/store";
@@ -239,6 +240,7 @@ export function SettingsPage() {
           </div>
         </section>
 
+        <ProviderSettingsPanel />
         <McpPanel />
 
         <section className="rounded-2xl border border-white/[.08] bg-white/[.025] p-4">

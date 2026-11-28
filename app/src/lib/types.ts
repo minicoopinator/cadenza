@@ -197,6 +197,55 @@ export interface ArtistMetadata extends AlbumMetadata {
   discography: ArtistDiscographyItem[];
 }
 
+/** An optional, user-enabled metadata provider (Last.fm / Discogs / AcoustID). */
+export interface MetadataProvider {
+  name: string;
+  label: string;
+  description: string;
+  url: string;
+  terms_url: string;
+  license: string;
+  attribution: string;
+  key_env: string;
+  key_label: string;
+  kind: string;
+  enabled: boolean;
+  /** Only a {env:NAME} placeholder is ever returned; literal keys are rejected. */
+  key: string;
+  updated_ns: number;
+}
+
+export interface ProviderSearchResult {
+  provider: string;
+  label: string;
+  query: string;
+  items: Array<{
+    id: string;
+    title: string;
+    thumbnail?: string;
+    facts: Record<string, string>;
+  }>;
+  sources: MetadataSource[];
+  fetched_ns?: number;
+  cached: boolean;
+}
+
+export interface ProviderPreviewRow {
+  path: string;
+  current: Record<string, string>;
+  planned: Record<string, string[]>;
+  error: string | null;
+}
+
+export interface ProviderPreview {
+  provider: string;
+  label: string;
+  items: ProviderPreviewRow[];
+  changes: Record<string, Record<string, string[]>>;
+  sources: MetadataSource[];
+  fetched_ns: number;
+}
+
 /** One field as advertised by the Python registry. */
 export interface FieldDefinition {
   name: string;

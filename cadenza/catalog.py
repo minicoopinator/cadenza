@@ -276,6 +276,14 @@ CREATE TABLE IF NOT EXISTS hygiene_rules (
     config_json TEXT NOT NULL,
     updated_ns INTEGER NOT NULL
 );
+-- Optional metadata providers are off until the user enables them. Keys are stored
+-- only as {env:NAME} placeholders and resolved from the environment at call time.
+CREATE TABLE IF NOT EXISTS metadata_providers (
+    name TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    updated_ns INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -1246,6 +1254,26 @@ class Catalog:
             cursor = db.execute("DELETE FROM hygiene_rules WHERE id=?", (str(rule_id),))
             db.commit()
         return bool(cursor.rowcount)
+
+    # ---- Optional metadata providers ------------------------------------------------------
+
+    def metadata_provider_rows(self):
+        with self.connection() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT name, enabled, config_json, updated_ns FROM metadata_providers "
+                "ORDER BY name").fetchall()]
+
+    def save_metadata_provider(self, name, enabled, config):
+        with self.connection() as db:
+            db.execute("""
+                INSERT INTO metadata_providers(name, enabled, config_json, updated_ns)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET enabled=excluded.enabled,
+                    config_json=excluded.config_json, updated_ns=excluded.updated_ns
+            """, (str(name), int(bool(enabled)),
+                  json.dumps(config or {}, ensure_ascii=False), time.time_ns()))
+            db.commit()
+        return {"name": str(name), "enabled": bool(enabled), "config": config or {}}
 
     # ---- MCP audit and approvals ---------------------------------------------------------
 

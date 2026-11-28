@@ -5,6 +5,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Attribution } from "../components/Provenance";
+import { ProviderPanel } from "../components/ProviderPanel";
 import { LikeButton, RatingStars, formatWhen } from "../components/LibraryCards";
 import { Button, Glass, formatDuration } from "../components/ui";
 import { core } from "../lib/core";
@@ -30,6 +31,17 @@ const FACT_LABELS: Record<string, string> = {
 function keyFor(target: ProfileTarget): string {
   if (target.kind === "album") return `${target.artist}\x1f${target.name}`;
   return target.kind === "artist" ? target.name : target.path;
+}
+
+/** Provider previews write through one library root at a time. */
+function providerTarget(tracks: Track[]): { path: string; tracks: string[] } {
+  const usable = tracks.filter((track) => track.root_path && track.relative);
+  if (!usable.length) return { path: "", tracks: [] };
+  const root = usable[0].root_path as string;
+  return {
+    path: root,
+    tracks: usable.filter((track) => track.root_path === root).map((track) => track.relative),
+  };
 }
 
 function FactGrid({ facts }: { facts: Record<string, string> }) {
@@ -378,6 +390,13 @@ export function ProfilePage() {
                     )}
                   </section>
                 )}
+                {(() => {
+                  const target = providerTarget(data.top_tracks);
+                  return target.tracks.length ? (
+                    <ProviderPanel query={data.name} path={target.path} tracks={target.tracks}
+                      onApplied={() => void load()} />
+                  ) : null;
+                })()}
               </div>
             </div>
           )}
@@ -422,6 +441,13 @@ export function ProfilePage() {
                       ([key, value]) => [key, Array.isArray(value) ? value.join(", ") : value]))} />
                   )}
                 </section>
+                {(() => {
+                  const target = providerTarget(data.local_tracks);
+                  return target.tracks.length ? (
+                    <ProviderPanel query={`${data.artist} ${data.name}`.trim()}
+                      path={target.path} tracks={target.tracks} onApplied={() => void load()} />
+                  ) : null;
+                })()}
               </div>
             </div>
           )}

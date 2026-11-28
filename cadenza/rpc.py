@@ -395,6 +395,56 @@ def metadata_artist(params, emit):
 
 
 @method()
+def metadata_providers_list(params, emit):
+    """Optional providers with opt-in state; keys are env placeholders only."""
+    from . import providers
+    return providers.providers_list()
+
+
+@method()
+def metadata_provider_save(params, emit):
+    from . import providers
+    try:
+        return providers.save_provider(params.get("name"),
+                                       bool(params.get("enabled", False)),
+                                       params.get("config") or {})
+    except providers.ProviderError as error:
+        raise RpcError(str(error), "metadata") from error
+
+
+@method(heavy=True)
+def metadata_search_provider(params, emit):
+    """Opt-in upstream search; caches attributed results, never writes tags."""
+    from . import providers
+    try:
+        return providers.search(params.get("name"), params.get("query"),
+                                params.get("limit", providers.MAX_ITEMS), emit)
+    except (providers.ProviderError, ValueError) as error:
+        raise RpcError(str(error), "metadata") from error
+
+
+@method()
+def metadata_provider_cached(params, emit):
+    from . import providers
+    try:
+        return providers.cached_search(params.get("name"), params.get("query"))
+    except providers.ProviderError as error:
+        raise RpcError(str(error), "metadata") from error
+
+
+@method()
+def metadata_provider_preview(params, emit):
+    """Read-only old -> new plan for mapping a cached result onto local tags."""
+    from . import providers
+    try:
+        return providers.preview_tag_changes(
+            params.get("name"), params.get("query"), params.get("item_id"),
+            params.get("path"), params.get("tracks") or [])
+    except providers.ProviderError as error:
+        raise RpcError(str(error), "metadata") from error
+
+
+@method()
 def library(params, emit):
     """Compact track list plus playlists, for the playlist builder."""
     items = catalog.Catalog().all_tracks(limit=int(params.get("limit", 50000)))
