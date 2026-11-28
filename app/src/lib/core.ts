@@ -10,7 +10,8 @@ import type {
   GraphPaths, GraphRebuild, GraphSummary,
   LibraryData, LibraryFolders, LibraryKind, MetadataSource,
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
-  LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
+  LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit,
+  McpConfigExport, McpServerOverview, McpToolItem, AgentOperation,
   OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
   ReplayGainInfo, Root, ScanReport, TagRow,
 } from "./types";
@@ -310,12 +311,40 @@ export const core = {
     call<{ items: McpApproval[] }>("mcp_approvals_list", { pending_only: pendingOnly }),
   mcpApprovalDecide: (id: string, approved: boolean) =>
     call<{ status: string; result?: unknown }>("mcp_approval_decide", { id, approved }),
-  mcpServersList: () => call<{ items: McpServerConfig[] }>("mcp_servers_list", {}),
+  mcpServersList: () => call<{ items: McpServerOverview[] }>("mcp_servers_list", {}),
   mcpServerAdd: (name: string, config: unknown) =>
-    call<{ item: McpServerConfig }>("mcp_server_add", { name, config }),
+    call<{ item: McpServerOverview }>("mcp_server_add", { name, config }),
   mcpServerUpdate: (id: number, patch: { name?: string; config?: unknown; enabled?: boolean }) =>
-    call<{ item: McpServerConfig }>("mcp_server_update", { id, ...patch }),
+    call<{ item: McpServerOverview }>("mcp_server_update", { id, ...patch }),
   mcpServerRemove: (id: number) => call<{ removed: boolean }>("mcp_server_remove", { id }),
+  mcpConfigExport: () => call<McpConfigExport>("mcp_config_export", {}),
+  mcpToolsList: (serverId?: number) =>
+    call<{ items: McpToolItem[] }>("mcp_tools_list", serverId ? { server_id: serverId } : {}),
+  mcpServerToolsRefresh: (id: number, onProgress?: Progress) =>
+    call<{ items: Array<{ name: string; description: string; allowed: boolean }> }>(
+      "mcp_server_tools_refresh", { id }, onProgress),
+  mcpServerToolCall: (id: number, tool: string, args: Record<string, unknown>) =>
+    call<{ is_error: boolean; content: unknown[]; structured?: unknown }>(
+      "mcp_server_tool_call", { id, tool, arguments: args }),
+
+  agentAliasPropose: (alias: string, canonical: string, rootId?: number) =>
+    call<{ approval_id: string; status: string; proposal?: Record<string, unknown> }>(
+      "agent_alias_propose", { alias, canonical, root_id: rootId }),
+  agentPlaylistPropose: (rootId: number, prompt: string, seeds: string[],
+                         mode?: string, length?: number) =>
+    call<{ approval_id: string; status: string; proposal?: Record<string, unknown> }>(
+      "agent_playlist_propose", { root_id: rootId, prompt, seeds, mode, length }),
+  agentProfileRefresh: (entityType: string, name: string, artist?: string) =>
+    call<{ approval_id: string; status: string }>(
+      "agent_profile_refresh", { entity_type: entityType, name, artist }),
+  agentProfileSummary: (kind: string, name: string, artist?: string) =>
+    call<{ summary: Record<string, unknown> }>(
+      "agent_profile_summary", { kind, name, artist }),
+  agentOperationsList: (limit = 100) =>
+    call<{ items: AgentOperation[] }>("agent_operations_list", { limit }),
+  agentUndo: (operation: string, onProgress?: Progress) =>
+    call<{ restored: number; kind: string; operation: string }>(
+      "agent_undo", { operation }, onProgress),
 
   coverCurrent: (path: string, track: string) => call<CoverCurrentInfo>("cover_current", { path, track }),
   coversGrid: (path: string, tracks: string[]) => call<Record<string, string | null>>("covers_grid", { path, tracks }),

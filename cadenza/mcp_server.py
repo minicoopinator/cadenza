@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import __version__, catalog, cleanup, core, editor, graph, playlists, pristine
+from . import __version__, agents, catalog, cleanup, core, editor, graph, metadata, playlists, pristine
 
 # Keep this list in sync with the read-only tool names below. Anything not here
 # that mutates files must go through queue_approval().
@@ -19,10 +19,12 @@ READ_TOOLS = (
     "catalog_stats", "catalog_query", "catalog_search", "track_get",
     "playlist_list", "hygiene_preview", "pristine_preview", "sources_list",
     "graph_neighbors", "graph_degrees", "graph_path", "graph_explain",
+    "profile_summary",
 )
 WRITE_TOOLS = (
     "hygiene_apply_preview", "pristine_apply_preview", "tags_apply_preview",
     "playlist_create", "graph_add_user_edge", "graph_hide_edge",
+    "tags_normalize_alias", "metadata_refresh", "playlist_propose",
 )
 
 # Offline description of providers. Nothing is contacted here.
@@ -76,6 +78,15 @@ def _finish(approval_id, summary):
         db.commit()
 
 
+def _user_edge_id(store, from_id, to_id, relation):
+    with store.connection() as db:
+        row = db.execute(
+            "SELECT id FROM graph_edges WHERE from_id=? AND to_id=? AND relation=? "
+            "AND source='user' ORDER BY id DESC LIMIT 1",
+            (from_id, to_id, relation)).fetchone()
+    return int(row["id"]) if row else 0
+
+
 def execute_approval(approval_id):
     """Apply a plan that the local app already approved. No path is trusted raw."""
     record = catalog.Catalog().mcp_approval_get(approval_id)
@@ -85,13 +96,20 @@ def execute_approval(approval_id):
     plan = _as_dict(json.loads(record["plan_json"] or "{}"))
     tool = record["tool"]
     store = catalog.Catalog()
+    before = {}
+    after = {}
+    operation_kind = ""
 
     if tool == "hygiene_apply_preview":
         result = cleanup.remove(_root_path(plan["root_id"]), plan.get("paths", []))
+        after = {"operation": result["operation"]}
+        operation_kind = "file_operation"
     elif tool == "pristine_apply_preview":
-        result = pristine.apply(_root_path(plan["root_id"]), plan.get("items", []))
-        store.refresh_paths([str(Path(_root_path(plan["root_id"])) / path)
-                             for path in result["changed"]])
+        root_path = _root_path(plan["root_id"])
+        result = pristine.apply(root_path, plan.get("items", []))
+        store.refresh_paths([str(Path(root_path) / path) for path in result["changed"]])
+        after = {"operation": result["operation"]}
+        operation_kind = "file_operation"
     elif tool == "tags_apply_preview":
         changes = {}
         for file_id, fields in _as_dict(plan.get("changes")).items():
@@ -104,24 +122,69 @@ def execute_approval(approval_id):
                              for path in result.changed])
         result = {"operation": result.operation, "changed": result.changed,
                   "skipped": result.skipped}
+        after = {"operation": result["operation"], "agent": plan.get("agent", "")}
+        operation_kind = "file_operation"
     elif tool == "playlist_create":
-        result = core.write_playlist(_root_path(plan["root_id"]), plan.get("name", ""),
-                                     plan.get("tracks", []), plan.get("folder", "Playlists"),
-                                     overwrite=False)
-        result = {"file": result.name, "count": len(plan.get("tracks", []))}
+        root_path = _root_path(plan["root_id"])
+        target, relative = agents.playlist_target(root_path, plan.get("name", ""),
+                                                  plan.get("folder", "Playlists"))
+        before = {"root": root_path, "relative": relative, "exists": target.exists(),
+                  "content": target.read_text(encoding="utf-8") if target.exists() else ""}
+        written = core.write_playlist(root_path, plan.get("name", ""),
+                                      plan.get("tracks", []), plan.get("folder", "Playlists"),
+                                      overwrite=False)
+        result = {"file": written.name, "count": len(plan.get("tracks", []))}
+        after = {"root": root_path, "relative": relative, "path": str(written)}
+        operation_kind = "playlist_file"
+    elif tool == "metadata_refresh":
+        entity_type = str(plan.get("entity_type") or "artist")
+        name = str(plan.get("name") or "")
+        artist = str(plan.get("artist") or "")
+        if entity_type == "artist":
+            key = metadata._cache_key(name, "")
+            before = agents.cache_snapshot(store, "artist", key)
+            refreshed = metadata.lookup_artist(name, refresh=True)
+        elif entity_type == "album":
+            key = metadata._cache_key(artist, name)
+            before = agents.cache_snapshot(store, "album", key)
+            refreshed = metadata.lookup_album(artist, name, refresh=True)
+        else:
+            raise editor.EditError(f"unknown metadata entity {entity_type}")
+        result = {"entity_type": entity_type, "name": name,
+                  "sources": refreshed.get("sources", []),
+                  "facts": sorted((refreshed.get("facts") or {}).keys())[:24]}
+        after = {"entity_type": entity_type, "key": key}
+        operation_kind = "metadata_cache"
     elif tool == "graph_add_user_edge":
+        from_id = str(graph.resolve(store, plan["from_id"])["id"])
+        to_id = str(graph.resolve(store, plan["to_id"])["id"])
+        relation = str(plan["relation"]).strip().casefold().replace(" ", "_")
+        before = {"edge": agents.edge_snapshot(store, _user_edge_id(store, from_id, to_id, relation))}
         result = graph.update_edge(store, {
-            "action": "link", "from_node": plan["from_id"], "to_node": plan["to_id"],
-            "relation": plan["relation"], "evidence": plan.get("evidence", "Added by MCP host"),
+            "action": "link", "from_node": from_id, "to_node": to_id,
+            "relation": relation, "evidence": plan.get("evidence", "Added by MCP host"),
         })
+        after = {"result": {"edge_id": _user_edge_id(store, from_id, to_id, relation)}}
+        operation_kind = "graph_edge"
     elif tool == "graph_hide_edge":
-        result = graph.update_edge(store, {"action": "hide", "edge_id": plan["edge_id"]})
+        edge_id = int(plan["edge_id"])
+        before = {"edge": agents.edge_snapshot(store, edge_id)}
+        result = graph.update_edge(store, {"action": "hide", "edge_id": edge_id})
+        after = {"result": {"edge_id": edge_id}}
+        operation_kind = "graph_edge"
     else:
         raise editor.EditError(f"unknown approval type {tool}")
 
     _finish(approval_id, tool)
+    if operation_kind:
+        operation = agents.record(store, approval_id, record["host"], operation_kind,
+                                  str(plan.get("agent") or tool), before, after)
+        if isinstance(result, dict):
+            result = {**result, "undo_operation": operation}
+        else:
+            result = {"result": result, "undo_operation": operation}
     store.mcp_audit(record["host"], f"approved:{tool}", args,
-                    f"applied approval {approval_id}")
+                     f"applied approval {approval_id}")
     return result
 
 
@@ -248,11 +311,25 @@ def build_server():
         _audit(ctx, "graph_explain", params, f"{result['hops']} hop(s)")
         return result
 
-    def _queue(ctx, tool, args, plan):
+    @server.tool(description="Bounded, cache-only profile context for agents. No network or writes.")
+    def profile_summary(ctx: Context, kind: str = "artist", name: str = "",
+                        artist: str = "") -> dict:
+        try:
+            result = agents.profile_summary(catalog.Catalog(), kind, name, artist)
+        except agents.AgentError as error:
+            raise ValueError(str(error)) from error
+        _audit(ctx, "profile_summary", {"kind": kind, "name": name, "artist": artist},
+               f"{len(result['sources'])} cached source(s)")
+        return result
+
+    def _queue_as(ctx, label, tool, args, plan):
         approval_id = queue_approval(tool, args, _host(ctx), plan)
-        _audit(ctx, tool, args, f"pending approval {approval_id}")
+        _audit(ctx, label, args, f"pending approval {approval_id}")
         return {"approval_id": approval_id, "status": "pending",
                 "message": "Approve this change in Cadenza before it is applied."}
+
+    def _queue(ctx, tool, args, plan):
+        return _queue_as(ctx, tool, tool, args, plan)
 
     @server.tool(description="Propose removing previewed clutter. Creates a pending approval.")
     def hygiene_apply_preview(ctx: Context, root_id: int, paths: list[str]) -> dict:
@@ -283,6 +360,50 @@ def build_server():
         plan = {"root_id": root_id, "name": name, "tracks": tracks, "folder": folder}
         return _queue(ctx, "playlist_create",
                       {"root_id": root_id, "name": name, "file_ids": file_ids}, plan)
+
+    @server.tool(description="Propose artist/albumartist corrections for one alias. Approval required.")
+    def tags_normalize_alias(ctx: Context, alias: str, canonical: str,
+                             root_id: int = 0) -> dict:
+        try:
+            proposal = agents.alias_proposal(catalog.Catalog(), alias, canonical,
+                                             root_id or None)
+        except agents.AgentError as error:
+            raise ValueError(str(error)) from error
+        args = {"alias": proposal["alias"], "canonical": proposal["canonical"],
+                "root_id": proposal["root_id"]}
+        plan = {"root_id": proposal["root_id"], "changes": proposal["changes"],
+                "agent": "alias_normalization", "alias": proposal["alias"],
+                "canonical": proposal["canonical"], "items": proposal["items"]}
+        return _queue_as(ctx, "tags_normalize_alias", "tags_apply_preview", args, plan)
+
+    @server.tool(description="Propose an opt-in metadata cache refresh. Approval required.")
+    def metadata_refresh(ctx: Context, entity_type: str = "artist", name: str = "",
+                         artist: str = "") -> dict:
+        entity_type = str(entity_type or "artist").casefold()
+        if entity_type not in ("artist", "album") or not str(name or "").strip():
+            raise ValueError("choose artist or album and a name")
+        args = {"entity_type": entity_type, "name": name, "artist": artist}
+        key = (metadata._cache_key(str(name), "") if entity_type == "artist"
+               else metadata._cache_key(str(artist), str(name)))
+        plan = {**args, "key": key, "agent": "profile_refresh"}
+        return _queue(ctx, "metadata_refresh", args, plan)
+
+    @server.tool(description="Propose a deterministic playlist from seeds and local rules. Approval required.")
+    def playlist_propose(ctx: Context, root_id: int, prompt: str = "",
+                         seeds: list[str] | None = None, mode: str = "",
+                         length: int = 0) -> dict:
+        try:
+            proposal = agents.playlist_proposal(catalog.Catalog(), root_id, prompt,
+                                                seeds or [], mode, length)
+        except (agents.AgentError, catalog.CatalogError) as error:
+            raise ValueError(str(error)) from error
+        args = {"root_id": proposal["root_id"], "prompt": str(prompt)[:200],
+                "seeds": (seeds or [])[:2], "mode": proposal["mode"]}
+        plan = {"root_id": proposal["root_id"], "name": proposal["name"],
+                "tracks": proposal["tracks"], "folder": proposal["folder"],
+                "agent": "playlist_propose", "rationale": proposal["rationale"],
+                "warnings": proposal["warnings"]}
+        return _queue_as(ctx, "playlist_propose", "playlist_create", args, plan)
 
     @server.tool(description="Propose a user graph link. Creates a pending approval.")
     def graph_add_user_edge(ctx: Context, from_node: str, to_node: str,

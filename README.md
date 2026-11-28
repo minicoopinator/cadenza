@@ -5,9 +5,9 @@ playlist tools, and a small built-in player. It is a fork of DAPSync with the SD
 machinery removed and a catalog-first architecture in its place.
 
 > **Status: early development (Phase 4).** The catalog, registry-driven full field editor, safe tag
-> engine, hygiene tools, MCP server, player (including native mpv), grouped library browsing,
-> standalone artist/album/track profiles with provenance, the taste-driven curation studio, Batch
-> Desk, and the knowledge graph / Music Map all have passing automated tests and browser smoke
+> engine, hygiene tools, local and external MCP, player (including native mpv), grouped library
+> browsing, standalone artist/album/track profiles with provenance, the taste-driven curation studio,
+> Batch Desk, and the knowledge graph / Music Map all have passing automated tests and browser smoke
 > coverage. Work on a copy of a library first and keep backups of anything you care about.
 
 Contents: [Features](#features) · [Getting started](#getting-started) · [Command line](#command-line) ·
@@ -155,11 +155,22 @@ server:
 { "command": "/absolute/path/to/python", "args": ["-m", "cadenza", "mcp"] }
 ```
 
-The server exposes read-only catalog, search, playlist, hygiene preview and graph neighbour/path/
-explain tools. Write tools only return a proposal id; the change happens after you approve it in
-**Settings → Model Context Protocol**, using the normal backup/undo system. Graph writes (user links
-and hidden edges) follow the same approval path. Every call, including the connecting host name, is
-recorded in the local audit trail. Host identity is informational and never grants write access.
+The server exposes read-only catalog, search, playlist, hygiene preview, bounded profile and graph
+neighbour/path/explain tools. Write tools only return a proposal id; the change happens after you
+approve it in **Settings → Model Context Protocol**, using the normal backup/undo system. Graph
+writes, metadata refreshes, playlist drafts and alias corrections follow the same approval path and
+are recorded with an undo operation. Every call, including the connecting host name, is recorded in
+the local audit trail with secret-shaped arguments masked. Host identity is informational and never
+grants write access.
+
+Cadenza can also connect to **external MCP servers** from the same panel. Servers start disabled;
+tools are cached only when you explicitly refresh them, and disabling a server removes its tools from
+the registry view immediately. Stdio and Streamable HTTP transports are supported, with per-server
+allow/deny lists. Secrets must be `{env:NAME}` placeholders resolved only at connection time;
+exports and UI displays mask anything secret-shaped. External tools may call read operations, but
+all writes still queue the same local approval, audit and undo records. Agent workflows for alias
+normalisation, bounded profile summaries/cache refreshes and seeded playlist drafts use deterministic
+local rules: no file IDs, tag values or final track order are taken from a model.
 
 ### Safety by default
 
@@ -267,11 +278,10 @@ Landed so far: catalog foundation, pristine-tag hygiene, local MCP server with a
 two-player playback (HTML audio and optional mpv), grouped library browsing with taste signals,
 the shared full-field registry with music/audiobook separation, standalone artist/album/track
 profiles with cached provenance, opt-in metadata with provenance, the deterministic curation studio,
-the Batch Desk with scope insights, and the Music Map with sourced edges and playable paths. Next,
-in this order:
+the Batch Desk with scope insights, the Music Map with sourced edges and playable paths, and the
+external MCP client with agent workflows and audited, undoable writes. Next, in this order:
 
-1. MCP client and external agent/provider configuration.
-2. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable
+1. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable
    backup format and optional Last.fm/Discogs/AcoustID adapters).
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.

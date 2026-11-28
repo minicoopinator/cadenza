@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import tag_io
+from . import operations, tag_io
 
 PARSER_VERSION = "cadenza-2"
 DEFAULT_DB_NAME = "catalog.sqlite3"
@@ -149,6 +149,27 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     name TEXT NOT NULL,
     config_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1
+);
+-- Cached tool registry for external MCP servers. Tools are discovered only on an
+-- explicit refresh; disabled servers disappear from every list immediately.
+CREATE TABLE IF NOT EXISTS mcp_tools (
+    server_id INTEGER NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    schema_json TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY(server_id, name)
+);
+-- Undo metadata for agent/MCP writes that do not use the file backup manifests.
+CREATE TABLE IF NOT EXISTS agent_operations (
+    id TEXT PRIMARY KEY,
+    created_ns INTEGER NOT NULL,
+    approval_id TEXT NOT NULL DEFAULT '',
+    host TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    before_json TEXT NOT NULL DEFAULT '{}',
+    after_json TEXT NOT NULL DEFAULT '{}',
+    undone INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS metadata_sources (
     id INTEGER PRIMARY KEY,
@@ -1087,13 +1108,18 @@ class Catalog:
     # ---- MCP audit and approvals ---------------------------------------------------------
 
     def mcp_audit(self, host, tool, args=None, summary=""):
-        """Record one MCP call. Host identity is informational, never an authority."""
+        """Record one MCP call with secrets masked. Host identity is never authority."""
+        # Local import keeps catalog independent of the optional client module and
+        # avoids a circular import. Every audit row, from local or external hosts,
+        # goes through the same redaction before it reaches SQLite.
+        from . import mcp_client
+        safe_args = mcp_client.redact(args or {})
         with self.connection() as db:
             db.execute(
                 "INSERT INTO mcp_audit(created_ns, host, tool, args_json, result_summary) "
                 "VALUES(?, ?, ?, ?, ?)",
                 (time.time_ns(), str(host or "")[:200], str(tool)[:120],
-                 json.dumps(args or {}, ensure_ascii=False, default=str)[:8000],
+                 json.dumps(safe_args, ensure_ascii=False, default=str)[:8000],
                  str(summary)[:2000]))
             db.commit()
 
@@ -1177,6 +1203,77 @@ class Catalog:
     def mcp_server_remove(self, server_id):
         with self.connection() as db:
             cursor = db.execute("DELETE FROM mcp_servers WHERE id=?", (int(server_id),))
+            db.commit()
+        return bool(cursor.rowcount)
+
+    def mcp_tools_list(self, server_id=None, enabled_only=False):
+        """Cached external tools, newest server first; no connection is made here."""
+        clauses = []
+        params = []
+        if server_id is not None:
+            clauses.append("t.server_id=?")
+            params.append(int(server_id))
+        if enabled_only:
+            clauses.append("s.enabled=1")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connection() as db:
+            rows = db.execute(
+                f"SELECT t.server_id, s.name AS server_name, s.enabled, t.name, "
+                f"       t.description, t.schema_json "
+                f"  FROM mcp_tools t JOIN mcp_servers s ON s.id=t.server_id {where} "
+                f" ORDER BY s.name, t.name", params).fetchall()
+        return [dict(row) for row in rows]
+
+    def mcp_tools_replace(self, server_id, tools):
+        """Replace one server's cached tools in a single transaction."""
+        with self.connection() as db:
+            db.execute("DELETE FROM mcp_tools WHERE server_id=?", (int(server_id),))
+            for tool in tools or []:
+                db.execute(
+                    "INSERT INTO mcp_tools(server_id, name, description, schema_json) "
+                    "VALUES(?, ?, ?, ?)",
+                    (int(server_id), str(tool.get("name", ""))[:200],
+                     str(tool.get("description", ""))[:2000],
+                     json.dumps(tool.get("inputSchema") or tool.get("schema_json") or {},
+                                ensure_ascii=False, default=str)[:8000]))
+            db.commit()
+        return self.mcp_tools_list(server_id)
+
+    def agent_operation_create(self, kind, target="", before=None, after=None,
+                               approval_id="", host=""):
+        """Record a reversible agent write. The caller applies the inverse on undo."""
+        operation_id = operations.new_operation()
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO agent_operations(id, created_ns, approval_id, host, kind, target, "
+                "before_json, after_json, undone) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                (operation_id, time.time_ns(), str(approval_id), str(host or "")[:200],
+                 str(kind)[:80], str(target)[:400],
+                 json.dumps(before or {}, ensure_ascii=False, default=str)[:20000],
+                 json.dumps(after or {}, ensure_ascii=False, default=str)[:20000]))
+            db.commit()
+        return operation_id
+
+    def agent_operation_get(self, operation_id):
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM agent_operations WHERE id=?",
+                             (str(operation_id),)).fetchone()
+        return dict(row) if row else None
+
+    def agent_operations_list(self, limit=100):
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT o.id, o.created_ns, o.approval_id, o.host, o.kind, o.target, "
+                "       o.before_json, o.after_json, o.undone, a.tool "
+                "  FROM agent_operations o LEFT JOIN mcp_approvals a ON a.id=o.approval_id "
+                " ORDER BY o.created_ns DESC LIMIT ?",
+                (min(1000, max(1, int(limit))),)).fetchall()
+        return [dict(row) for row in rows]
+
+    def agent_operation_finish(self, operation_id):
+        with self.connection() as db:
+            cursor = db.execute("UPDATE agent_operations SET undone=1 WHERE id=? AND undone=0",
+                                (str(operation_id),))
             db.commit()
         return bool(cursor.rowcount)
 

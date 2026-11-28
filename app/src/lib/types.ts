@@ -465,6 +465,44 @@ export interface McpServerConfig {
   enabled: number;
 }
 
+export interface McpServerOverview {
+  id: number;
+  name: string;
+  enabled: boolean;
+  transport: string;
+  config: Record<string, unknown>;
+  tools: number;
+  allowed: number;
+}
+
+export interface McpToolItem {
+  server_id: number;
+  server_name: string;
+  name: string;
+  description: string;
+  schema_json: string;
+  allowed: boolean;
+}
+
+export interface McpConfigExport {
+  servers: Array<{
+    id: number; name: string; enabled: boolean; config: Record<string, unknown>;
+  }>;
+}
+
+export interface AgentOperation {
+  id: string;
+  created_ns: number;
+  approval_id: string;
+  host: string;
+  kind: string;
+  target: string;
+  before_json: string;
+  after_json: string;
+  undone: number;
+  tool?: string | null;
+}
+
 export interface PlaylistSummary {
   relative: string;
   name: string;

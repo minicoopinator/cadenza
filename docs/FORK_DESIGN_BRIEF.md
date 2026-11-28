@@ -1,6 +1,6 @@
 # Fork Design Brief v0.1
 
-**Status:** frozen; Phase 4 — MCP client and hardening (execution order in §20)
+**Status:** frozen; Phase 4 — hardening and release (execution order in §20)
 **Date:** 2026-11-28
 **Scope:** fork DAPSync / Cadenza into a professional local music tagger, catalog, knowledge graph, playlist engine, and player.
 **Rule:** this document was reviewed and frozen before implementation began. Name, repository,
@@ -1519,8 +1519,8 @@ features.
 | 7 | M5 — Artist/album/track profiles + provenance | done |
 | 8 | M7 — Genius-style curation | done |
 | 9 | M6 — Knowledge graph + Music Map | done |
-| 10 | M9 — MCP client + agent workflows | **next** |
-| 11 | M10 — Hardening and release | queued |
+| 10 | M9 — MCP client + agent workflows | done |
+| 11 | M10 — Hardening and release | **next** |
 | 12 | M11 — Technical backlog | queued |
 
 ### M0 — Freeze the design (done)
@@ -1690,7 +1690,7 @@ an editable playlist draft.
 
 ---
 
-### M9 — MCP client + agent workflows (queued)
+### M9 — MCP client + agent workflows (done)
 
 Deliverables: configure external MCP servers, tool allow/deny lists, OAuth/env secret handling, and
 agent workflows for aliases, profiles and playlists.
@@ -1698,9 +1698,20 @@ agent workflows for aliases, profiles and playlists.
 Acceptance: disabling a server removes its tools immediately; config exports never contain secrets;
 all agent writes are audited and undoable.
 
+**Status (2026-11-28):** landed. `mcp_client.py` lazily imports the MCP SDK and opens stdio or
+Streamable HTTP sessions only for an explicit tool refresh/call. Server configs accept only
+`{env:NAME}` placeholders for secrets; exports, UI displays and every audit row mask secret-shaped
+values. Cached tools honour per-server allow/deny lists plus a built-in deny list for raw SQL/shell/
+file deletion, and disabling a server hides its tools at once. `agents.py` adds bounded, local-only
+alias, profile and seeded-playlist proposals; none supplies file IDs, tag values or a final track
+order. Every approved write now records an `agent_operations` undo entry, including graph edges,
+metadata-cache refreshes and playlist files, and approval audit rows carry the operation id. Tests
+cover secret-free exports, immediate tool removal on disable, audit redaction, and undo for tag,
+graph, cache and playlist writes.
+
 ---
 
-### M10 — Hardening and release (queued)
+### M10 — Hardening and release (next)
 
 Deliverables: Windows/macOS/Linux CI, large-library regression suite, license/attribution docs,
 installer smoke tests and a performance report.
@@ -1774,6 +1785,10 @@ writes or uncited external facts.
    portable backup/restore format is still open.
 10. Attribution UX details for Wiki/Cover Art images. **Current implementation:** source chips with
     license and attribution on the album metadata preview; full artist-page attribution is still open.
+11. ~~MCP client seam.~~ **Resolved: Python core sidecar via normal RPC, not JS/Tauri process
+    spawning; SDK imports are lazy and connections are opened only on explicit refresh/call.**
+12. ~~Agent secret storage.~~ **Resolved: `{env:NAME}` placeholders and OAuth env token only; literal
+    secrets are rejected on config save and masked in exports, UI and audit rows.**
 
 ---
 

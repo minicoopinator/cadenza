@@ -17,8 +17,9 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import (__version__, ai_art, catalog, cleanup, core, curator, editor, fields, graph, lyrics,
-               mcp_server, playlists, playerctl, pristine, profiles, replaygain)
+from . import (__version__, agents, ai_art, catalog, cleanup, core, curator, editor, fields,
+               graph, lyrics, mcp_client, mcp_server, metadata, playlists, playerctl, pristine,
+               profiles, replaygain)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -860,23 +861,176 @@ def mcp_approval_decide(params, emit):
 
 @method()
 def mcp_servers_list(params, emit):
-    return {"items": catalog.Catalog().mcp_servers_list()}
+    """Server configs are returned with secrets masked even if stored by an older version."""
+    return {"items": mcp_client.overview()}
 
 
 @method()
 def mcp_server_add(params, emit):
-    return {"item": catalog.Catalog().mcp_server_add(params["name"], params.get("config", {}))}
+    try:
+        config = mcp_client.normalise_config(params.get("config", {}))
+    except mcp_client.ClientError as error:
+        raise RpcError(str(error), "config") from error
+    server = catalog.Catalog().mcp_server_add(params["name"], config)
+    return {"item": {"id": server["id"], "name": server["name"],
+                     "enabled": bool(server["enabled"]), "config": config}}
 
 
 @method()
 def mcp_server_update(params, emit):
-    return {"item": catalog.Catalog().mcp_server_update(
-        params["id"], params.get("name"), params.get("config"), params.get("enabled"))}
+    config = params.get("config")
+    if config is not None:
+        try:
+            config = mcp_client.normalise_config(config)
+        except mcp_client.ClientError as error:
+            raise RpcError(str(error), "config") from error
+    server = catalog.Catalog().mcp_server_update(
+        params["id"], params.get("name"), config, params.get("enabled"))
+    if not server:
+        raise RpcError("unknown MCP server", "missing")
+    return {"item": {"id": server["id"], "name": server["name"],
+                     "enabled": bool(server["enabled"]),
+                     "config": mcp_client.sanitise_config(server["config_json"])}}
 
 
 @method()
 def mcp_server_remove(params, emit):
     return {"removed": catalog.Catalog().mcp_server_remove(params["id"])}
+
+
+@method()
+def mcp_config_export(params, emit):
+    """Portable server config; placeholders survive, literal secrets never do."""
+    return {"servers": mcp_client.export_configs()}
+
+
+@method(heavy=True)
+def mcp_tools_list(params, emit):
+    store = catalog.Catalog()
+    server_id = params.get("server_id")
+    try:
+        if server_id is not None:
+            row, config = mcp_client.server_config(store, server_id)
+            items = [{**item, "allowed": mcp_client.is_allowed(config, item["name"])}
+                     for item in store.mcp_tools_list(server_id)]
+        else:
+            items = [{**item, "allowed": True}
+                     for item in store.mcp_tools_list(enabled_only=True)]
+    except mcp_client.ClientError as error:
+        raise RpcError(str(error), "server") from error
+    return {"items": items}
+
+
+@method(heavy=True)
+def mcp_server_tools_refresh(params, emit):
+    store = catalog.Catalog()
+    emit("Discovering tools from external MCP server…")
+    try:
+        tools = mcp_client.refresh_tools(store, params["id"])
+    except mcp_client.ClientError as error:
+        raise RpcError(str(error), "server") from error
+    except Exception as error:  # SDK/transport failures stay local and readable
+        store.mcp_audit("local-app", "mcp_tools_refresh", {"id": params.get("id")}, str(error)[:200])
+        raise RpcError(f"MCP connection failed: {error}", "server") from error
+    return {"items": tools}
+
+
+@method(heavy=True)
+def mcp_server_tool_call(params, emit):
+    try:
+        return mcp_client.call_tool(catalog.Catalog(), params["id"], params.get("tool", ""),
+                                    params.get("arguments", {}), "local-app")
+    except mcp_client.ClientError as error:
+        raise RpcError(str(error), "server") from error
+    except Exception as error:
+        raise RpcError(f"MCP tool call failed: {error}", "server") from error
+
+
+def _agent_queue(store, label, tool, args, plan, proposal=None):
+    approval_id = mcp_server.queue_approval(tool, args, "local-app", plan)
+    store.mcp_audit("local-app", label, args, f"pending approval {approval_id}")
+    answer = {"approval_id": approval_id, "status": "pending", "message":
+              "Approve this proposal in the MCP panel before it is applied."}
+    if proposal is not None:
+        answer["proposal"] = proposal
+    return answer
+
+
+@method(heavy=True)
+def agent_alias_propose(params, emit):
+    store = catalog.Catalog()
+    try:
+        proposal = agents.alias_proposal(store, params.get("alias", ""),
+                                         params.get("canonical", ""), params.get("root_id"))
+    except (agents.AgentError, catalog.CatalogError) as error:
+        raise RpcError(str(error), "agent") from error
+    args = {"alias": proposal["alias"], "canonical": proposal["canonical"],
+            "root_id": proposal["root_id"]}
+    plan = {"root_id": proposal["root_id"], "changes": proposal["changes"],
+            "agent": "alias_normalization", "alias": proposal["alias"],
+            "canonical": proposal["canonical"], "items": proposal["items"]}
+    return _agent_queue(store, "alias_propose", "tags_apply_preview", args, plan, proposal)
+
+
+@method(heavy=True)
+def agent_playlist_propose(params, emit):
+    store = catalog.Catalog()
+    try:
+        proposal = agents.playlist_proposal(store, params.get("root_id"), params.get("prompt", ""),
+                                            params.get("seeds", []), params.get("mode", ""),
+                                            params.get("length", 0))
+    except (agents.AgentError, catalog.CatalogError, curator.CurateError) as error:
+        raise RpcError(str(error), "agent") from error
+    args = {"root_id": proposal["root_id"], "prompt": str(params.get("prompt", ""))[:200],
+            "seeds": (params.get("seeds") or [])[:2], "mode": proposal["mode"]}
+    plan = {"root_id": proposal["root_id"], "name": proposal["name"],
+            "tracks": proposal["tracks"], "folder": proposal["folder"],
+            "agent": "playlist_propose", "rationale": proposal["rationale"],
+            "warnings": proposal["warnings"]}
+    return _agent_queue(store, "playlist_propose", "playlist_create", args, plan, proposal)
+
+
+@method(heavy=True)
+def agent_profile_refresh(params, emit):
+    store = catalog.Catalog()
+    entity_type = str(params.get("entity_type") or "artist").casefold()
+    name = str(params.get("name") or "").strip()
+    artist = str(params.get("artist") or "").strip()
+    if entity_type not in ("artist", "album") or not name:
+        raise RpcError("choose artist or album and a name", "agent")
+    args = {"entity_type": entity_type, "name": name, "artist": artist}
+    key = (metadata._cache_key(name, "") if entity_type == "artist"
+           else metadata._cache_key(artist, name))
+    plan = {**args, "key": key, "agent": "profile_refresh"}
+    return _agent_queue(store, "profile_refresh", "metadata_refresh", args, plan)
+
+
+@method()
+def agent_profile_summary(params, emit):
+    try:
+        summary = agents.profile_summary(catalog.Catalog(), params.get("kind", "artist"),
+                                         params.get("name", ""), params.get("artist", ""))
+    except agents.AgentError as error:
+        raise RpcError(str(error), "agent") from error
+    catalog.Catalog().mcp_audit("local-app", "agent_profile_summary",
+                                {"kind": params.get("kind"), "name": params.get("name")},
+                                "bounded profile")
+    return {"summary": summary}
+
+
+@method()
+def agent_operations_list(params, emit):
+    return {"items": catalog.Catalog().agent_operations_list(params.get("limit", 100))}
+
+
+@method(heavy=True)
+def agent_undo(params, emit):
+    try:
+        answer = agents.undo(catalog.Catalog(), params.get("operation"), "local-app")
+    except agents.AgentError as error:
+        raise RpcError(str(error), "undo") from error
+    emit(f"Undid {answer['kind']} from agent approval")
+    return answer
 
 
 # ---- server -------------------------------------------------------------------------------

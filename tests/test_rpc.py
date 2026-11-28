@@ -167,10 +167,35 @@ def test_mcp_server_config_over_rpc(monkeypatch, tmp_path):
     assert servers[2]["result"]["items"][0]["name"] == "metadata"
     updated = call({"id": 3, "method": "mcp_server_update",
                     "params": {"id": server_id, "enabled": False}}, monkeypatch, tmp_path)
-    assert updated[3]["result"]["item"]["enabled"] == 0
+    assert updated[3]["result"]["item"]["enabled"] is False
     removed = call({"id": 4, "method": "mcp_server_remove", "params": {"id": server_id}},
                    monkeypatch, tmp_path)
     assert removed[4]["result"]["removed"] is True
+
+
+def test_mcp_export_is_secret_free_and_disabling_hides_tools(monkeypatch, tmp_path):
+    from cadenza import catalog
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    store = catalog.Catalog()
+    server = store.mcp_server_add("legacy", {
+        "command": ["python", "--token=abc123"], "env": {"API_KEY": "literal-secret"}})
+    store.mcp_tools_replace(server["id"], [{"name": "search"}])
+
+    exported = call({"id": 1, "method": "mcp_config_export"}, monkeypatch, tmp_path)[1]
+    listed = call({"id": 2, "method": "mcp_servers_list"}, monkeypatch, tmp_path)[2]
+    for payload in (json.dumps(exported), json.dumps(listed)):
+        assert "abc123" not in payload and "literal-secret" not in payload
+    assert exported["result"]["servers"][0]["config"]["env"]["API_KEY"] == "***"
+
+    call({"id": 3, "method": "mcp_server_update",
+          "params": {"id": server["id"], "enabled": False}}, monkeypatch, tmp_path)
+    tools = call({"id": 4, "method": "mcp_tools_list"}, monkeypatch, tmp_path)[4]
+    assert tools["result"]["items"] == []
+
+    rejected = call({"id": 5, "method": "mcp_server_add",
+                     "params": {"name": "bad", "config": {"command": ["python", "--token=abc"]}}},
+                    monkeypatch, tmp_path)[5]
+    assert rejected["ok"] is False
 
 
 def test_field_registry_album_detail_and_tags_read(monkeypatch, tmp_path, library):
