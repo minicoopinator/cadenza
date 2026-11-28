@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import {
   AudioLines, Braces, Disc3, ExternalLink, GripVertical, Heart, ImagePlus, Info, PanelRightClose,
-  PanelRightOpen, Plus, Save, Sparkles, Trash2, UserRound, X,
+  PanelRightOpen, PenLine, Plus, Save, Sparkles, Trash2, UserRound, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { toast } from "sonner";
@@ -13,8 +13,9 @@ import { useStore, type ActivityStatus, type InspectorTab } from "../lib/store";
 import {
   type AlbumDetail, type AlbumMetadata, type ArtistMetadata, type CoverCurrentInfo,
   type FieldDefinition, type FieldRegistry, type LyricsImportTrack, type LyricsInfo,
-  type LyricsMode, type LibraryGroup, type LrclibResult, type RawChange, type RawFormat,
-  type RawFrameRow, type RawPreviewRow, type Root, type Track,
+  type LyricsMode, type LibraryGroup, type LrclibResult, type FilenameParseRow,
+  type RawChange, type RawFormat, type RawFrameRow, type RawPreviewRow,
+  type RenamePreviewRow, type Root, type Track,
 } from "../lib/types";
 import { AlbumMetadataDialog } from "./AlbumMetadataDialog";
 import { LikeButton, RatingStars, formatWhen } from "./LibraryCards";
@@ -27,6 +28,7 @@ const TABS: Array<{ id: InspectorTab; label: string; icon: typeof Info }> = [
   { id: "artist", label: "Artist", icon: UserRound },
   { id: "tags", label: "Tags", icon: Save },
   { id: "raw", label: "Custom", icon: Braces },
+  { id: "name", label: "Name", icon: PenLine },
   { id: "art", label: "Art", icon: ImagePlus },
   { id: "lyrics", label: "Lyrics", icon: AudioLines },
   { id: "taste", label: "Taste", icon: Heart },
@@ -518,6 +520,257 @@ function RawPanel({ tracks, root, onChanged }: PanelProps) {
         <Button variant="primary" className="flex-1" disabled={!dirty || busy} loading={busy}
           icon={<Braces className="size-4" />} onClick={() => void askPreview()}>Preview & apply</Button>
         <Button onClick={() => { setVersion((value) => value + 1); setDirty(false); }}>Reset</Button>
+      </div>
+    </div>
+  );
+}
+
+const NAME_TEMPLATE = "{artist}/{album}/{tracknumber:02d} - {title}";
+const NAME_PATTERN = "{artist}/{album}/{tracknumber} - {title}";
+const NAME_TOKENS = ["{artist}", "{album}", "{tracknumber:02d}", "{discnumber:02d}", "{date}", "{title}"];
+const PARSE_TOKENS = ["{artist}", "{album}", "{tracknumber}", "{title}"];
+
+interface NamePreviewEntry { root: string; row: RenamePreviewRow }
+interface ParsePreviewEntry { root: string; row: FilenameParseRow }
+
+/** Rename files from tags, or read tags back from filenames. Always previewed first. */
+function NamePanel({ tracks, root, onChanged }: PanelProps) {
+  const actions = useStore();
+  const [mode, setMode] = useState<"rename" | "parse">("rename");
+  const [template, setTemplate] = useState(NAME_TEMPLATE);
+  const [pattern, setPattern] = useState(NAME_PATTERN);
+  const [busy, setBusy] = useState(false);
+  const [renamePreview, setRenamePreview] = useState<NamePreviewEntry[] | null>(null);
+  const [parsePreview, setParsePreview] = useState<ParsePreviewEntry[] | null>(null);
+  const selectionKey = tracks.map((track) =>
+    `${track.root_path || root?.path}:${track.relative}:${track.mtime_ns ?? ""}`).join("|");
+
+  useEffect(() => {
+    setRenamePreview(null);
+    setParsePreview(null);
+  }, [selectionKey, mode]);
+
+  const groupsByRoot = () => {
+    const groups = new Map<string, string[]>();
+    for (const track of tracks.slice(0, 200)) {
+      const rootPath = track.root_path || root?.path;
+      if (!rootPath || !track.relative) continue;
+      groups.set(rootPath, [...(groups.get(rootPath) ?? []), track.relative]);
+    }
+    return groups;
+  };
+
+  const askPreview = async () => {
+    if (!tracks.length) return;
+    setBusy(true);
+    try {
+      const groups = groupsByRoot();
+      if (mode === "rename") {
+        const batches = await Promise.all([...groups].map(async ([rootPath, relatives]) => {
+          const result = await core.renamePreview(rootPath, relatives, template);
+          return result.items.map((row) => ({ root: rootPath, row }));
+        }));
+        setRenamePreview(batches.flat());
+      } else {
+        const batches = await Promise.all([...groups].map(async ([rootPath, relatives]) => {
+          const result = await core.filenameParse(rootPath, relatives, pattern);
+          return result.items.map((row) => ({ root: rootPath, row }));
+        }));
+        setParsePreview(batches.flat());
+      }
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRename = async () => {
+    if (!renamePreview) return;
+    const moves = new Map<string, Record<string, string>>();
+    for (const { root: rootPath, row } of renamePreview) {
+      if (row.error || !row.planned) continue;
+      const batch = moves.get(rootPath) ?? {};
+      batch[row.path] = row.planned;
+      moves.set(rootPath, batch);
+    }
+    if (!moves.size) return;
+    const count = [...moves.values()].reduce((total, batch) => total + Object.keys(batch).length, 0);
+    const id = actions.startActivity({
+      title: "Renaming files", detail: `${count} file(s) · backup saved`,
+      root: root?.path ?? "all roots",
+    });
+    setBusy(true);
+    try {
+      let moved = 0;
+      const problems: string[] = [];
+      for (const [rootPath, batch] of moves) {
+        const result = await core.renameApply(rootPath, batch);
+        moved += result.moved.length;
+        for (const [path, reason] of Object.entries(result.skipped)) problems.push(`${path}: ${reason}`);
+      }
+      actions.finishActivity(id, problems.length ? "error" : "done");
+      if (problems.length) actions.appendLog(id, problems.join("\n"));
+      await actions.refreshStats();
+      onChanged();
+      setRenamePreview(null);
+      toast.success(`Renamed ${moved} file(s) · backup saved`);
+    } catch (error) {
+      actions.appendLog(id, (error as Error).message);
+      actions.finishActivity(id, "error");
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmParse = async () => {
+    if (!parsePreview) return;
+    const changes = new Map<string, Record<string, Record<string, string | string[]>>>();
+    for (const { root: rootPath, row } of parsePreview) {
+      if (row.error || !Object.keys(row.planned).length) continue;
+      const batch = changes.get(rootPath) ?? {};
+      batch[row.path] = row.planned;
+      changes.set(rootPath, batch);
+    }
+    if (!changes.size) return;
+    const count = [...changes.values()].reduce((total, batch) => total + Object.keys(batch).length, 0);
+    const id = actions.startActivity({
+      title: "Parsing tags from filenames", detail: `${count} file(s) · backup saved`,
+      root: root?.path ?? "all roots",
+    });
+    setBusy(true);
+    try {
+      let updated = 0;
+      const problems: string[] = [];
+      for (const [rootPath, batch] of changes) {
+        const result = await core.applyEdits(rootPath, batch, null, false, false, {});
+        updated += result.changed.length;
+        for (const [path, reason] of Object.entries(result.skipped)) problems.push(`${path}: ${reason}`);
+      }
+      actions.finishActivity(id, problems.length ? "error" : "done");
+      if (problems.length) actions.appendLog(id, problems.join("\n"));
+      await actions.refreshStats();
+      onChanged();
+      setParsePreview(null);
+      toast.success(`Parsed ${updated} file(s) · backup saved`);
+    } catch (error) {
+      actions.appendLog(id, (error as Error).message);
+      actions.finishActivity(id, "error");
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!tracks.length) {
+    return <p className="text-[12px] text-muted">Select tracks to rename or parse their filenames.</p>;
+  }
+  const renameInvalid = !renamePreview?.length
+    || renamePreview.some(({ row }) => !!row.error || !row.planned);
+  const parseInvalid = !parsePreview?.length
+    || parsePreview.some(({ row }) => !!row.error || !Object.keys(row.planned).length);
+  const tokens = mode === "rename" ? NAME_TOKENS : PARSE_TOKENS;
+  const input = mode === "rename" ? template : pattern;
+  const setInput = mode === "rename" ? setTemplate : setPattern;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="rounded-lg border border-accent-hi/30 bg-accent/15 px-2.5 py-1.5 text-[11px] text-muted">
+        Rename files from tags or read tags back from filenames. Use <code>/</code> for folders;
+        the extension is preserved. Every batch is previewed, backed up and undoable.
+      </div>
+      <div className="flex gap-1" role="tablist" aria-label="Name tool mode">
+        {(["rename", "parse"] as const).map((item) => (
+          <button key={item} type="button" role="tab" aria-selected={mode === item}
+            onClick={() => setMode(item)}
+            className={clsx("flex-1 cursor-pointer rounded-lg px-2 py-1.5 text-[11px] transition",
+              mode === item ? "bg-accent/30 text-text" : "text-muted hover:bg-white/[.06] hover:text-text")}>
+            {item === "rename" ? "Rename from tags" : "Parse from filename"}
+          </button>
+        ))}
+      </div>
+      <label className="block space-y-1">
+        <span className="text-[11px] uppercase tracking-wide text-faint">
+          {mode === "rename" ? "Name template" : "Filename pattern"}
+        </span>
+        <input value={input} aria-label={mode === "rename" ? "Name template" : "Filename pattern"}
+          onChange={(event) => setInput(event.target.value)}
+          className="w-full rounded-lg border border-white/10 bg-white/[.05] px-2 py-1.5 text-[12px] outline-none placeholder:text-faint" />
+      </label>
+      <div className="flex flex-wrap gap-1">
+        {tokens.map((token) => (
+          <button key={token} type="button" title={`Insert ${token}`} onClick={() => setInput(`${input}${token}`)}
+            className="cursor-pointer rounded-md border border-white/[.08] px-1.5 py-0.5 font-mono text-[10px] text-muted hover:border-accent-hi/40 hover:text-text">
+            {token}
+          </button>
+        ))}
+      </div>
+      {renamePreview && (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) setRenamePreview(null); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
+            <Dialog.Content className="glass modal-panel fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(560px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-2 p-5 focus:outline-none">
+              <Dialog.Title className="text-[15px] font-semibold">Review file renames</Dialog.Title>
+              <Dialog.Description className="text-[11px] text-muted">
+                Only error-free paths are moved. Each root gets one backup and one undo record.
+              </Dialog.Description>
+              <div className="scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+                {renamePreview.map(({ root: itemRoot, row }, index) => (
+                  <section key={`${itemRoot}:${row.path}:${index}`} className="rounded-lg border border-white/[.08] bg-white/[.03] p-2.5">
+                    <div className="truncate text-[11px] text-faint" title={`${itemRoot}/${row.path}`}>{row.path}</div>
+                    {row.error && <div className="mt-1 text-[11px] text-bad">{row.error}</div>}
+                    <div className="mt-1 break-all text-[11px] text-muted">From: {row.current}</div>
+                    <div className="mt-0.5 break-all text-[11px]">To: {row.planned ?? "—"}</div>
+                  </section>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button onClick={() => setRenamePreview(null)}>Cancel</Button>
+                <Button variant="primary" disabled={renameInvalid || busy} loading={busy}
+                  onClick={() => void confirmRename()}>Rename files</Button>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+      {parsePreview && (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) setParsePreview(null); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
+            <Dialog.Content className="glass modal-panel fixed left-1/2 top-1/2 z-50 flex max-h-[80vh] w-[min(560px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-2 p-5 focus:outline-none">
+              <Dialog.Title className="text-[15px] font-semibold">Review parsed tags</Dialog.Title>
+              <Dialog.Description className="text-[11px] text-muted">
+                Only planned values are written through the normal tag editor pipeline.
+              </Dialog.Description>
+              <div className="scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto">
+                {parsePreview.map(({ row }, index) => (
+                  <section key={`${row.path}:${index}`} className="rounded-lg border border-white/[.08] bg-white/[.03] p-2.5">
+                    <div className="truncate text-[11px] text-faint" title={row.path}>{row.path}</div>
+                    {row.error && <div className="mt-1 text-[11px] text-bad">{row.error}</div>}
+                    {Object.entries(row.planned).map(([field, values]) => (
+                      <div key={field} className="mt-1 text-[11px]">
+                        <span className="text-muted">{field}: </span>
+                        <span className="text-muted line-through">{row.current[field] || "—"}</span>
+                        <span> → {values.join("; ")}</span>
+                      </div>
+                    ))}
+                  </section>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button onClick={() => setParsePreview(null)}>Cancel</Button>
+                <Button variant="primary" disabled={parseInvalid || busy} loading={busy}
+                  onClick={() => void confirmParse()}>Write tags</Button>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+      <div className="flex gap-2 pt-1">
+        <Button variant="primary" className="flex-1" disabled={busy} loading={busy}
+          icon={<PenLine className="size-4" />} onClick={() => void askPreview()}>Preview & apply</Button>
+        <Button onClick={() => { setRenamePreview(null); setParsePreview(null); }}>Reset</Button>
       </div>
     </div>
   );
@@ -1287,6 +1540,7 @@ export function Inspector({ onChanged }: { onChanged: () => void }) {
         {inspectorTab === "artist" && <ArtistPanel {...props} />}
         {inspectorTab === "tags" && <TagsPanel {...props} />}
         {inspectorTab === "raw" && <RawPanel {...props} />}
+        {inspectorTab === "name" && <NamePanel {...props} />}
         {inspectorTab === "art" && <ArtPanel {...props} />}
         {inspectorTab === "lyrics" && <LyricsPanel {...props} />}
         {inspectorTab === "taste" && <TastePanel {...props} />}

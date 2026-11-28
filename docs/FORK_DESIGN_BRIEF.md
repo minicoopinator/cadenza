@@ -1567,7 +1567,9 @@ Acceptance:
 **Status (2026-11-28):** core landed. The shared registry covers ~70 canonical fields with
 music/audiobook visibility, multi-value UI and per-file verified writes are tested, and the Batch
 Desk previews bulk jobs. Arbitrary raw/custom-frame editing landed as the first M11 slice;
-rename/parse-from-filename remains in M11.
+template-based rename and filename-to-tag parsing landed next with read-only previews, collision
+checks, one backup/undo per batch and in-place catalog path reconciliation. Custom regex rules,
+a portable backup format and optional provider adapters remain in M11.
 
 ---
 
@@ -1742,7 +1744,10 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
   read-only preview, verified backup/undo writes, Inspector Custom panel, RPC read/preview/apply and
   tests for ID3, Vorbis, MP4 freeform and ASF. Canonical fields are rejected so the registry stays
   the single write authority.
-- Filename rename/parse-from-filename.
+- ~~Filename rename/parse-from-filename.~~ **Landed:** template renderer with safe path components,
+  collision and extension checks, read-only preview/apply RPCs, one backup and undo per batch,
+  filename pattern parsing into the normal tag pipeline, and in-place catalog path updates that
+  preserve `file_id`, likes and play history.
 - Custom regex hygiene rules and garbage scoring.
 - Synthetic 100k-track benchmark harness.
 - Freeze the chart/hotness source policy (open decision 6).

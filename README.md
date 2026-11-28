@@ -284,8 +284,11 @@ cover detection/backfill, compilation credits, explicit dislike, profile layout/
 readability were fixed, with cross-platform CI, installer smoke tests and documented performance
 baselines. M11 has started with raw/custom text-frame editing: the Inspector now reads, previews,
 backs up and undo-writes user-defined TXXX, WXXX, MP4 freeform, Vorbis, APE and ASF frames, while
-known fields stay in the Tags panel. The rest of the backlog covers rename/parse-from-filename,
-custom regex rules, portable backup format and optional Last.fm/Discogs/AcoustID adapters.
+known fields stay in the Tags panel. The Name panel adds template-based file renaming and
+filename-to-tag parsing with the same read-only preview, collision checks, backup and one-step
+undo; renames update catalog rows in place so likes, play counts and graph identity survive.
+The rest of the backlog covers custom regex rules, portable backup format and optional
+Last.fm/Discogs/AcoustID adapters.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

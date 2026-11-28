@@ -12,8 +12,9 @@ import type {
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit,
   McpConfigExport, McpServerOverview, McpToolItem, AgentOperation,
-  OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
-  RawChange, RawFrameRow, RawPreviewRow, ReplayGainInfo, Root, ScanReport, TagRow,
+  FilenameParseRow, OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
+  RawChange, RawFrameRow, RawPreviewRow, RenameApplyResult, RenamePreviewRow,
+  ReplayGainInfo, Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -279,6 +280,12 @@ export const core = {
   editsPreview: (path: string, changes: Record<string, Record<string, string | string[]>>) =>
     call<{ items: Array<{ path: string; current: Record<string, string>; planned: Record<string, string[]>; error: string | null }>; total: number }>(
       "edits_preview", { path, changes }),
+  renamePreview: (path: string, tracks: string[], template: string) =>
+    call<{ items: RenamePreviewRow[]; total: number }>("rename_preview", { path, tracks, template }),
+  renameApply: (path: string, moves: Record<string, string>) =>
+    call<RenameApplyResult>("rename_apply", { path, moves }),
+  filenameParse: (path: string, tracks: string[], pattern: string) =>
+    call<{ items: FilenameParseRow[]; total: number }>("filename_parse", { path, tracks, pattern }),
   applyEdits: (
     path: string, changes: Record<string, Record<string, string | string[]>>,
     cover: CoverSource | null, embed: boolean, folder: boolean, options: EditOptions = {},

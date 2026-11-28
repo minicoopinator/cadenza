@@ -57,13 +57,16 @@ def operation_details(backup_root):
             continue
         files = manifest.get("files") or []
         covers = manifest.get("replaced_covers") or []
+        moves = manifest.get("moves") or []
         details.append({
             "id": path.name,
             "root": str(manifest.get("root", "")),
-            "files": len(files) if isinstance(files, list) else 0,
+            "files": (len(files) if isinstance(files, list) else 0)
+                     + (len(moves) if isinstance(moves, list) else 0),
             "covers": len(covers) if isinstance(covers, list) else 0,
             "created": len(manifest.get("created") or []),
             "dirs": len(manifest.get("dirs") or []),
+            "moves": len(moves) if isinstance(moves, list) else 0,
         })
     details.sort(key=lambda item: operation_sort_key(item["id"]), reverse=True)
     return details

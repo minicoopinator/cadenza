@@ -4,7 +4,7 @@ import type { CatalogStats, LibraryKind, OperationDetail, PageId, PlayableTrack,
 
 export type ActivityStatus = "running" | "done" | "error" | "cancelled";
 export type RepeatMode = "off" | "all" | "one";
-export type InspectorTab = "details" | "album" | "artist" | "tags" | "raw" | "art" | "lyrics" | "taste";
+export type InspectorTab = "details" | "album" | "artist" | "tags" | "raw" | "name" | "art" | "lyrics" | "taste";
 
 export interface ActivityEntry {
   id: string;

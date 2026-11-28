@@ -6,6 +6,7 @@ metadata lives in a local SQLite database with FTS5 full-text search.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -25,6 +26,21 @@ DEFAULT_DB_NAME = "catalog.sqlite3"
 SCAN_COMMIT_BATCH = 500
 TASTE_FIELDS = ("favorite", "liked", "play_count", "skip_count", "last_played_ns")
 ROOT_KINDS = ("music", "audiobook")
+HASH_CHUNK = 96 * 1024
+
+
+def quick_hash(path):
+    """Bounded size-aware fingerprint used to reconcile moved/renamed files."""
+    path = Path(path)
+    digest = hashlib.blake2b(digest_size=16)
+    size = path.stat().st_size
+    digest.update(str(size).encode("ascii"))
+    with path.open("rb") as handle:
+        digest.update(handle.read(HASH_CHUNK))
+        if size > HASH_CHUNK * 2:
+            handle.seek(-HASH_CHUNK, os.SEEK_END)
+            digest.update(handle.read(HASH_CHUNK))
+    return digest.hexdigest()
 
 
 class CatalogError(Exception):
@@ -570,6 +586,59 @@ class Catalog:
                 "unreadable": sum(r.unreadable for r in results),
                 "covers_backfilled": sum(r.covers_backfilled for r in results),
                 "seconds": round(sum(r.seconds for r in results), 3)}
+
+    def rename_paths(self, pairs):
+        """Update catalog rows in place after a rename, keeping file_id and taste.
+
+        Re-indexing alone would insert a new row at the new path and mark the old
+        one missing, losing likes, play counts and graph identity. Staging every
+        old path through a unique temporary name also makes a swap safe.
+        """
+        pairs = [(Path(old).resolve(), Path(new).resolve()) for old, new in (pairs or [])]
+        if not pairs:
+            return {"renamed": 0}
+        staged = []
+        with self.connection() as db:
+            now = time.time_ns()
+            roots = db.execute("SELECT id, path FROM roots WHERE enabled=1").fetchall()
+            for old, new in pairs:
+                row = db.execute("SELECT id FROM files WHERE path=?", (str(old),)).fetchone()
+                if row is None:
+                    continue
+                temporary = str(old.with_name(
+                    f".cadenza-rename-{uuid.uuid4().hex[:8]}{old.suffix}"))
+                db.execute("UPDATE files SET path=? WHERE id=?", (temporary, row["id"]))
+                staged.append((row["id"], temporary, new, old))
+            for file_id, _temporary, new, _old in staged:
+                root = next((item for item in roots
+                             if str(new) == item["path"]
+                             or str(new).startswith(item["path"] + os.sep)), None)
+                if root is None:
+                    raise CatalogError(f"{new} is not inside a library root")
+                collision = db.execute("SELECT id, missing FROM files WHERE path=?",
+                                       (str(new),)).fetchone()
+                if collision and collision["id"] != file_id:
+                    if not collision["missing"]:
+                        raise CatalogError(f"a catalog row already exists for {new}")
+                    # The file at this path did not exist before the rename; the
+                    # old row is a stale 'missing' entry from an earlier move.
+                    db.execute("DELETE FROM files WHERE id=?", (collision["id"],))
+                stat = new.stat()
+                db.execute("""
+                    UPDATE files SET path=?, filename=?, ext=?, size=?, mtime_ns=?,
+                    ctime_ns=?, seen_ns=?, missing=0, quick_hash=?, modified_ns=?
+                    WHERE id=?
+                """, (str(new), new.name, new.suffix.lower(), stat.st_size,
+                      stat.st_mtime_ns, stat.st_ctime_ns, now, quick_hash(new), now, file_id))
+                try:
+                    info = tag_io.read_track_info(new, root=root["path"])
+                    self._upsert_file(db, root["id"], new, info, now)
+                except Exception:
+                    # The path is reconciled; stale tag values are preferable to
+                    # losing listening history for an unreadable file.
+                    pass
+            db.commit()
+        return {"renamed": len(staged)}
 
     def refresh_paths(self, paths):
         """Re-index specific files after an edit; used by the tag engine."""

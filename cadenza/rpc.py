@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import (__version__, agents, ai_art, catalog, cleanup, core, curator, editor, fields,
                graph, lyrics, mcp_client, mcp_server, metadata, playlists, playerctl, pristine,
-               profiles, replaygain)
+               profiles, replaygain, rename)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -502,6 +502,51 @@ def apply_edits(params, emit):
 
 
 @method()
+def rename_preview(params, emit):
+    """Read-only rename plan with collision and path-safety checks."""
+    tracks = params.get("tracks") or []
+    if not isinstance(tracks, list):
+        raise RpcError("tracks must be a list", "edit")
+    template = params.get("template") or rename.DEFAULT_TEMPLATE
+    try:
+        return rename.preview(params["path"], tracks, template)
+    except rename.RenameError as error:
+        raise RpcError(str(error), "edit") from error
+
+
+@method(heavy=True)
+def rename_apply(params, emit):
+    """Move approved destinations with one backup and one undo record."""
+    moves = params.get("moves") or {}
+    if not isinstance(moves, dict):
+        raise RpcError("moves must be an object keyed by current track", "edit")
+    emit(f"Renaming {len(moves)} file{'s' if len(moves) != 1 else ''}…")
+    try:
+        result = rename.apply(params["path"], moves)
+    except rename.RenameError as error:
+        raise RpcError(str(error), "edit") from error
+    # Reconcile every move recorded in the manifest, including a move whose
+    # post-move verification failed: the file is still at its new path.
+    pairs = [(item["from"], item["to"]) for item in editor.operation_moves(result.operation)]
+    if pairs:
+        catalog.Catalog().rename_paths(pairs)
+    return {"operation": result.operation, "moved": result.moved,
+            "skipped": result.skipped}
+
+
+@method()
+def filename_parse(params, emit):
+    """Read-only filename-to-tag plan; the result feeds edits_preview/apply_edits."""
+    tracks = params.get("tracks") or []
+    if not isinstance(tracks, list):
+        raise RpcError("tracks must be a list", "edit")
+    try:
+        return rename.parse_names(params["path"], tracks, params.get("pattern"))
+    except rename.RenameError as error:
+        raise RpcError(str(error), "edit") from error
+
+
+@method()
 def raw_frames_preview(params, emit):
     """Read-only preview of custom-frame writes, before any file is touched."""
     raw_changes = params.get("raw_changes") or {}
@@ -573,14 +618,22 @@ def bulk_resize_covers(params, emit):
 
 @method(heavy=True)
 def undo(params, emit):
-    paths = editor.operation_paths(params.get("operation"))
+    operation = params.get("operation")
+    paths = editor.operation_paths(operation)
+    moves = editor.operation_moves(operation)
     try:
-        restored = editor.undo(params.get("operation"))
+        restored = editor.undo(operation)
     except editor.EditError as error:
         raise RpcError(str(error), "nothing") from error
     if restored:
+        store = catalog.Catalog()
+        if moves:
+            store.rename_paths([(item["to"], item["from"]) for item in moves])
+        # After a rename the new paths no longer exist; refreshing them would
+        # leave stale 'missing' rows in the catalog.
+        existing = [path for path in paths if Path(path).exists()]
         try:
-            catalog.Catalog().refresh_paths(paths)
+            store.refresh_paths(existing)
         except Exception as error:  # the files are already restored
             emit(f"Catalog refresh skipped: {error}")
     return {"restored": restored}

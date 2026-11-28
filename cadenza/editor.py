@@ -829,7 +829,41 @@ def operation_paths(operation=None, backup_root=None):
         except PathEscape:
             continue
         paths.append(str(target))
+    for item in manifest.get("moves", []):
+        for key in ("from", "to"):
+            try:
+                target, _ = safe_relative(root, item[key], "backup path")
+            except (KeyError, PathEscape):
+                continue
+            paths.append(str(target))
     return paths
+
+
+def operation_moves(operation=None, backup_root=None):
+    """Renames in an undo record, as ``[{'from': old, 'to': new}]`` pairs."""
+    backup_root = Path(backup_root) if backup_root else default_backup_root()
+    try:
+        operation = safe_operation(operation) if operation is not None else None
+    except PathEscape:
+        return []
+    available = list_operations(backup_root)
+    operation = operation or (available[-1] if available else None)
+    if not operation:
+        return []
+    try:
+        manifest = json.loads((backup_root / operation / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    root = Path(manifest.get("root", ""))
+    moves = []
+    for item in manifest.get("moves", []):
+        try:
+            old, _ = safe_relative(root, item["from"], "backup path")
+            new, _ = safe_relative(root, item["to"], "backup path")
+        except (KeyError, PathEscape):
+            continue
+        moves.append({"from": str(old), "to": str(new)})
+    return moves
 
 
 def undo(operation=None, backup_root=None):
@@ -855,6 +889,19 @@ def undo(operation=None, backup_root=None):
         return target
 
     restored = 0
+    for item in manifest.get("moves", []):
+        try:
+            saved, _ = safe_relative(backup_dir, item["backup"], "backup file")
+            source = restore_target(item["from"])
+            target = restore_target(item["to"])
+        except (KeyError, PathEscape) as error:
+            raise EditError(str(error)) from error
+        if saved.exists():
+            source.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(saved, source)
+            restored += 1
+        if target.exists() and target.resolve() != source.resolve():
+            target.unlink()
     for item in manifest["files"] + manifest.get("replaced_covers", []):
         try:
             source, _ = safe_relative(backup_dir, item["backup"], "backup file")
@@ -872,5 +919,12 @@ def undo(operation=None, backup_root=None):
         target = restore_target(relative)
         if target.exists() and not replaced:
             target.unlink()
+    for relative in reversed(manifest.get("created_dirs", [])):
+        directory = restore_target(relative)
+        try:
+            if directory.is_dir() and not any(directory.iterdir()):
+                directory.rmdir()
+        except OSError:
+            pass
     shutil.rmtree(backup_dir)
     return restored

@@ -344,12 +344,34 @@ export interface EditResult {
   raw_changed?: string[];
 }
 
+export interface RenamePreviewRow {
+  path: string;
+  current: string;
+  planned: string | null;
+  error: string | null;
+}
+
+export interface RenameApplyResult {
+  operation: string;
+  moved: Array<{ from: string; to: string }>;
+  skipped: Record<string, string>;
+}
+
+export interface FilenameParseRow {
+  path: string;
+  current: Record<string, string>;
+  planned: Record<string, string[]>;
+  error: string | null;
+}
+
 export interface OperationDetail {
   id: string;
   root: string;
   files: number;
   covers: number;
   created: number;
+  dirs?: number;
+  moves?: number;
 }
 
 export interface CoverCurrentInfo {
