@@ -443,6 +443,55 @@ export interface HygieneScan {
   items: HygieneItem[];
 }
 
+export interface HygieneRule {
+  id: string;
+  name: string;
+  field: string;
+  pattern: string;
+  flags: string;
+  action: "replace" | "delete";
+  replacement: string;
+  enabled: boolean;
+}
+
+export interface HygieneRuleRow {
+  path: string;
+  field: string;
+  index: number;
+  value: string;
+  planned: string | null;
+  delete: boolean;
+  rules: string[];
+  score: number;
+}
+
+export interface HygieneRuleScan {
+  items: HygieneRuleRow[];
+  total: number;
+  limited: boolean;
+}
+
+export interface HygienePreviewRow {
+  path: string;
+  field: string;
+  index: number;
+  current: string;
+  planned: string | null;
+  delete: boolean;
+  error: string | null;
+}
+
+export interface HygienePreviewResult {
+  items: HygienePreviewRow[];
+  total: number;
+}
+
+export interface HygieneApplyResult {
+  operation: string;
+  changed: string[];
+  skipped: Record<string, string>;
+}
+
 export interface PristineItem {
   path: string;
   frame: string;

@@ -1568,8 +1568,9 @@ Acceptance:
 music/audiobook visibility, multi-value UI and per-file verified writes are tested, and the Batch
 Desk previews bulk jobs. Arbitrary raw/custom-frame editing landed as the first M11 slice;
 template-based rename and filename-to-tag parsing landed next with read-only previews, collision
-checks, one backup/undo per batch and in-place catalog path reconciliation. Custom regex rules,
-a portable backup format and optional provider adapters remain in M11.
+checks, one backup/undo per batch and in-place catalog path reconciliation. Custom regex rules
+and garbage scoring landed next with a local rule store and read-only diff previews. A portable
+backup format and optional provider adapters remain in M11.
 
 ---
 
@@ -1586,8 +1587,11 @@ Acceptance:
 - URL/downloader junk can be removed from comments/artist/title.
 - No field changes without a visible diff; hygiene batches are reversible.
 
-**Status (2026-11-28):** file/tag cleanup and pristine-frame preview with undo are landed and wired
-into Activity. Custom regex rules and the garbage score are in M11.
+**Status (2026-11-29):** file/tag cleanup and pristine-frame preview with undo are landed and wired
+into Activity. Custom regex rules landed in M11: rules are saved in the local catalog, validated
+against the writable field registry, and report deterministic 0–100 garbage scores. All scans are
+read-only; selected values are revalidated and shown as an old → new diff before the normal tag
+editor writes them, with one backup and one undo per batch.
 
 ---
 
@@ -1748,7 +1752,10 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
   collision and extension checks, read-only preview/apply RPCs, one backup and undo per batch,
   filename pattern parsing into the normal tag pipeline, and in-place catalog path updates that
   preserve `file_id`, likes and play history.
-- Custom regex hygiene rules and garbage scoring.
+- ~~Custom regex hygiene rules and garbage scoring.~~ **Landed:** a `hygiene_rules` catalog table
+  with CRUD RPCs, regex/flag/field validation against the writable registry, a deterministic
+  garbage score, read-only scan/preview, stale-value and path-escape guards, an old → new preview
+  dialog, and verified backup/undo writes through the normal tag editor.
 - Synthetic 100k-track benchmark harness.
 - Freeze the chart/hotness source policy (open decision 6).
 - Portable catalog backup/restore format (open decision 9).

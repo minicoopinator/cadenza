@@ -267,6 +267,15 @@ CREATE TABLE IF NOT EXISTS graph_edges (
 CREATE INDEX IF NOT EXISTS graph_edges_from ON graph_edges(from_id, relation);
 CREATE INDEX IF NOT EXISTS graph_edges_to ON graph_edges(to_id, relation);
 CREATE INDEX IF NOT EXISTS graph_nodes_kind ON graph_nodes(kind, name COLLATE NOCASE);
+-- User-defined tag hygiene rules. The whole validated rule lives in config_json so
+-- new fields do not need another migration; id/name/enabled support CRUD and sorting.
+CREATE TABLE IF NOT EXISTS hygiene_rules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config_json TEXT NOT NULL,
+    updated_ns INTEGER NOT NULL
+);
 """
 
 
@@ -1202,6 +1211,41 @@ class Catalog:
                 (entity_type, entity_key, str(note or ""), now))
             db.commit()
         return self.profile_note(entity_type, entity_key)
+
+    # ---- User-defined hygiene rules ------------------------------------------------------
+
+    def hygiene_rules(self):
+        """Validated rule objects, ordered by name. Never interprets config_json."""
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT config_json FROM hygiene_rules ORDER BY name COLLATE NOCASE, id").fetchall()
+        rules = []
+        for row in rows:
+            try:
+                rule = json.loads(row["config_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(rule, dict):
+                rules.append(rule)
+        return rules
+
+    def save_hygiene_rule(self, rule):
+        with self.connection() as db:
+            db.execute("""
+                INSERT INTO hygiene_rules(id, name, enabled, config_json, updated_ns)
+                VALUES(?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name, enabled=excluded.enabled,
+                    config_json=excluded.config_json, updated_ns=excluded.updated_ns
+            """, (rule["id"], rule["name"], int(bool(rule.get("enabled", True))),
+                  json.dumps(rule, ensure_ascii=False), time.time_ns()))
+            db.commit()
+        return rule
+
+    def delete_hygiene_rule(self, rule_id):
+        with self.connection() as db:
+            cursor = db.execute("DELETE FROM hygiene_rules WHERE id=?", (str(rule_id),))
+            db.commit()
+        return bool(cursor.rowcount)
 
     # ---- MCP audit and approvals ---------------------------------------------------------
 

@@ -1,6 +1,7 @@
 import { CheckCircle2, RefreshCw, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { HygieneRulesPanel } from "../components/HygieneRulesPanel";
 import { PristinePanel } from "../components/PristinePanel";
 import { VirtualTable, type Column } from "../components/VirtualTable";
 import { Button, ConfirmDialog, Empty, Glass, formatBytes } from "../components/ui";
@@ -20,7 +21,7 @@ export function HygienePage() {
   const [result, setResult] = useState<{ removed: number; freed: number; skipped: number; operation: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [tab, setTab] = useState<"files" | "tags">("files");
+  const [tab, setTab] = useState<"files" | "tags" | "rules">("files");
 
   const scan = useCallback(async () => {
     if (!root) return;
@@ -106,6 +107,10 @@ export function HygienePage() {
               className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${tab === "tags" ? "bg-accent/35 text-text" : "text-muted hover:text-text"}`}>
               Tag frames
             </button>
+            <button type="button" onClick={() => setTab("rules")}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${tab === "rules" ? "bg-accent/35 text-text" : "text-muted hover:text-text"}`}>
+              Regex rules
+            </button>
           </div>
           {tab === "files" && (
             <>
@@ -142,8 +147,10 @@ export function HygienePage() {
               empty={<Empty icon={<Sparkles className="size-6" />} title="Nothing to clean" hint={busy ? "Scanning…" : "No clutter found in this folder. Music, covers and playlists are never listed."} />} />
           </div>
         </div>
-      ) : (
+      ) : tab === "tags" ? (
         <PristinePanel root={root.path} />
+      ) : (
+        <HygieneRulesPanel root={root.path} />
       )}
 
       {tab === "files" && (

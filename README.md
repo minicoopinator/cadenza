@@ -287,8 +287,10 @@ backs up and undo-writes user-defined TXXX, WXXX, MP4 freeform, Vorbis, APE and 
 known fields stay in the Tags panel. The Name panel adds template-based file renaming and
 filename-to-tag parsing with the same read-only preview, collision checks, backup and one-step
 undo; renames update catalog rows in place so likes, play counts and graph identity survive.
-The rest of the backlog covers custom regex rules, portable backup format and optional
-Last.fm/Discogs/AcoustID adapters.
+The Hygiene page now includes saved local regex rules and a deterministic garbage-score filter:
+each rule proposes a value change that is always shown as a read-only diff before it is written
+through the normal tag editor, with one backup and one undo per batch. The rest of the backlog
+covers a portable backup format and optional Last.fm/Discogs/AcoustID adapters.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

@@ -12,7 +12,8 @@ import type {
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit,
   McpConfigExport, McpServerOverview, McpToolItem, AgentOperation,
-  FilenameParseRow, OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
+  FilenameParseRow, HygieneApplyResult, HygienePreviewResult, HygieneRule, HygieneRuleRow,
+  HygieneRuleScan, OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
   RawChange, RawFrameRow, RawPreviewRow, RenameApplyResult, RenamePreviewRow,
   ReplayGainInfo, Root, ScanReport, TagRow,
 } from "./types";
@@ -311,6 +312,17 @@ export const core = {
   hygieneRemove: (path: string, paths: string[], onProgress?: Progress, onRequest?: RequestId) =>
     call<{ operation: string; removed: string[]; skipped: Record<string, string>; freed: number }>(
       "hygiene_remove", { path, paths }, onProgress, onRequest),
+  hygieneRulesList: () => call<{ items: HygieneRule[] }>("hygiene_rules_list", {}),
+  hygieneRuleSave: (rule: HygieneRule) => call<HygieneRule>("hygiene_rule_save", { rule }),
+  hygieneRuleDelete: (id: string) => call<{ deleted: boolean }>("hygiene_rule_delete", { id }),
+  hygieneRulesScan: (path: string, options: { minScore?: number; fields?: string[]; rules?: HygieneRule[] } = {}) =>
+    call<HygieneRuleScan>("hygiene_rules_scan", {
+      path, min_score: options.minScore, fields: options.fields, rules: options.rules,
+    }),
+  hygienePreview: (path: string, items: HygieneRuleRow[]) =>
+    call<HygienePreviewResult>("hygiene_preview", { path, items }),
+  hygieneApply: (path: string, items: HygieneRuleRow[], onProgress?: Progress, onRequest?: RequestId) =>
+    call<HygieneApplyResult>("hygiene_apply", { path, items }, onProgress, onRequest),
   pristineScan: (path: string, categories?: string[]) =>
     call<PristineScan>("pristine_scan", { path, categories }),
   pristineApply: (

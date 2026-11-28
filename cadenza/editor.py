@@ -611,16 +611,19 @@ def _write_manifest(backup_dir, manifest):
 
 
 def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=None,
-          max_side=MAX_COVER_SIDE, square_crop=False, cover_for=None, raw_edits=None):
+          max_side=MAX_COVER_SIDE, square_crop=False, cover_for=None, raw_edits=None,
+          deletions=None):
     """changes: {relative path: {field: new value}}. cover: image bytes for the *same set of
     files* (the keys of `changes`, or pass `files=` via changes with empty dicts).
     cover_for: optional {relative path: image bytes} when each file needs its own art.
-    raw_edits: {relative path: [custom frame operations]}. Returns EditResult. Nothing is
-    replaced unless its copy verified."""
+    raw_edits: {relative path: [custom frame operations]}. deletions: {relative path:
+    [field, ...]}, where ``None`` as a change value also means "remove this field".
+    Returns EditResult. Nothing is replaced unless its copy verified."""
     root = Path(root)
     changes = changes or {}
     raw_edits = raw_edits or {}
-    if not changes and not raw_edits:
+    deletions = deletions or {}
+    if not changes and not raw_edits and not deletions:
         raise EditError("no files selected")
     # Several relative strings can name the same file ("./track.mp3", symlinks, repeated
     # RPC entries). Edit it once with all requested fields, so one undo restores it fully.
@@ -634,6 +637,14 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
             candidate, safe = safe_relative(root, relative, "track")
             entry = merged.setdefault(str(candidate), (candidate, safe, {}, []))
             entry[3].extend(frame_operations or [])
+        for relative, fields in deletions.items():
+            candidate, safe = safe_relative(root, relative, "track")
+            entry = merged.setdefault(str(candidate), (candidate, safe, {}, []))
+            names = fields if isinstance(fields, (list, tuple, set, dict)) else [fields]
+            for key in names:
+                if key not in FIELDS:
+                    raise EditError(f"can't delete unknown field: {key}")
+                entry[2][key] = None
     except PathEscape as error:
         raise EditError(str(error)) from error
     checked = list(merged.values())
@@ -661,6 +672,11 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
             inferred_totals = {}
             raw_ops = normalise_raw_edits(raw_operations)
             for key, value in fields.items():
+                if value is None:
+                    if key not in FIELDS:
+                        raise EditError(f"can't delete unknown field: {key}")
+                    edits[key] = []  # _write_fields treats an empty list as a deletion
+                    continue
                 raw_values = value if isinstance(value, (list, tuple)) else [value]
                 if key in ("tracknumber", "discnumber"):
                     total_field = PAIRS[key][0]

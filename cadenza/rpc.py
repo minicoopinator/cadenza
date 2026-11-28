@@ -18,8 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (__version__, agents, ai_art, catalog, cleanup, core, curator, editor, fields,
-               graph, lyrics, mcp_client, mcp_server, metadata, playlists, playerctl, pristine,
-               profiles, replaygain, rename)
+               graph, hygiene, lyrics, mcp_client, mcp_server, metadata, playlists, playerctl,
+               pristine, profiles, replaygain, rename)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -772,6 +772,67 @@ def hygiene_remove(params, emit):
         result = cleanup.remove(params["path"], params.get("paths", []))
     except editor.EditError as error:
         raise RpcError(str(error), "cleanup") from error
+    return result
+
+
+@method()
+def hygiene_rules_list(params, emit):
+    """User-defined tag rules saved in the local catalog."""
+    return {"items": catalog.Catalog().hygiene_rules()}
+
+
+@method()
+def hygiene_rule_save(params, emit):
+    try:
+        rule = hygiene.validate_rule(params.get("rule"))
+    except hygiene.HygieneError as error:
+        raise RpcError(str(error), "edit") from error
+    store = catalog.Catalog()
+    existing = store.hygiene_rules()
+    if len(existing) >= hygiene.MAX_RULES and not any(item["id"] == rule["id"] for item in existing):
+        raise RpcError(f"at most {hygiene.MAX_RULES} rules are allowed", "edit")
+    store.save_hygiene_rule(rule)
+    return rule
+
+
+@method()
+def hygiene_rule_delete(params, emit):
+    removed = catalog.Catalog().delete_hygiene_rule(params.get("id"))
+    return {"deleted": bool(removed)}
+
+
+@method(heavy=True)
+def hygiene_rules_scan(params, emit):
+    """Read-only regex/score report; saved rules are used unless drafts are passed."""
+    rules = params["rules"] if "rules" in params else catalog.Catalog().hygiene_rules()
+    try:
+        return hygiene.scan(params["path"], rules, params.get("min_score", 0),
+                            params.get("fields"), params.get("limit"))
+    except hygiene.HygieneError as error:
+        raise RpcError(str(error), "edit") from error
+
+
+@method()
+def hygiene_preview(params, emit):
+    """Revalidate selected rule rows without writing anything."""
+    try:
+        return hygiene.preview(params["path"], params.get("items", []))
+    except hygiene.HygieneError as error:
+        raise RpcError(str(error), "edit") from error
+
+
+@method(heavy=True)
+def hygiene_apply(params, emit):
+    """Write only revalidated proposals, with one backup and one undo."""
+    try:
+        result = hygiene.apply(params["path"], params.get("items", []))
+    except (hygiene.HygieneError, editor.EditError) as error:
+        raise RpcError(str(error), "edit") from error
+    try:
+        catalog.Catalog().refresh_paths(
+            [str(Path(params["path"]).resolve() / path) for path in result["changed"]])
+    except Exception as error:  # the files are already changed and backed up
+        emit(f"Catalog refresh skipped: {error}")
     return result
 
 
