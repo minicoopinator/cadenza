@@ -61,9 +61,25 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
 ### Hygiene and activity
 
 - The Hygiene page previews OS metadata, temporary files, rip logs, orphan `.lrc` files and empty
-  folders. Nothing is deleted outright: selected items are backed up and can be restored.
+  folders. Its **Tag frames** tab previews download sources, website links, downloader names,
+  promotional text and empty custom frames across the whole library. Nothing is deleted outright:
+  selected items are backed up and can be restored.
 - Long operations (scans, imports, bulk edits, cleanup) report progress and can be cancelled from
   the Activity center, which also lists undoable operations.
+
+### MCP
+
+Install the optional extra (`pip install -e '.[mcp]'`) and point an MCP host at the local stdio
+server:
+
+```json
+{ "command": "/absolute/path/to/python", "args": ["-m", "cadenza", "mcp"] }
+```
+
+The server exposes read-only catalog, search, playlist and hygiene preview tools. Write tools only
+return a proposal id; the change happens after you approve it in **Settings → Model Context
+Protocol**, using the normal backup/undo system. Every call, including the connecting host name,
+is recorded in the local audit trail. Host identity is informational and never grants write access.
 
 ### Safety by default
 

@@ -4,7 +4,8 @@ import type {
   BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview, CoverResizeOptions,
   CoverSource, EditResult, HygieneScan, ImageGenerateOptions, ImageModelResult, LibraryData,
   LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState,
-  OperationDetail, PristineApplyResult, PristineScan, Root, ScanReport, TagRow,
+  McpApproval, McpAudit, McpServerConfig, OperationDetail, PristineApplyResult, PristineScan,
+  Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -195,6 +196,18 @@ export const core = {
     path: string, items: Array<{ path: string; frame: string }>, categories?: string[],
     onProgress?: Progress, onRequest?: RequestId,
   ) => call<PristineApplyResult>("pristine_apply", { path, items, categories }, onProgress, onRequest),
+
+  mcpAuditList: (limit = 100) => call<{ items: McpAudit[] }>("mcp_audit_list", { limit }),
+  mcpApprovalsList: (pendingOnly = true) =>
+    call<{ items: McpApproval[] }>("mcp_approvals_list", { pending_only: pendingOnly }),
+  mcpApprovalDecide: (id: string, approved: boolean) =>
+    call<{ status: string; result?: unknown }>("mcp_approval_decide", { id, approved }),
+  mcpServersList: () => call<{ items: McpServerConfig[] }>("mcp_servers_list", {}),
+  mcpServerAdd: (name: string, config: unknown) =>
+    call<{ item: McpServerConfig }>("mcp_server_add", { name, config }),
+  mcpServerUpdate: (id: number, patch: { name?: string; config?: unknown; enabled?: boolean }) =>
+    call<{ item: McpServerConfig }>("mcp_server_update", { id, ...patch }),
+  mcpServerRemove: (id: number) => call<{ removed: boolean }>("mcp_server_remove", { id }),
 
   coverCurrent: (path: string, track: string) => call<CoverCurrentInfo>("cover_current", { path, track }),
   coversGrid: (path: string, tracks: string[]) => call<Record<string, string | null>>("covers_grid", { path, tracks }),

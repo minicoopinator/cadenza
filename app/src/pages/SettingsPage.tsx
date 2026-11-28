@@ -1,6 +1,7 @@
 import { Database, ExternalLink, FolderOpen, Moon, RotateCcw, Settings, Sun, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { McpPanel } from "../components/McpPanel";
 import { Button, ConfirmDialog, Glass, Switch } from "../components/ui";
 import { core } from "../lib/core";
 import { useStore } from "../lib/store";
@@ -124,6 +125,8 @@ export function SettingsPage() {
             </label>
           </div>
         </section>
+
+        <McpPanel />
 
         <section className="rounded-2xl border border-white/[.08] bg-white/[.025] p-4">
           <h2 className="mb-2 text-[14px] font-semibold">Data and undo</h2>

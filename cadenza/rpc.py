@@ -17,7 +17,8 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, ai_art, catalog, cleanup, core, editor, lyrics, playlists, pristine
+from . import (__version__, ai_art, catalog, cleanup, core, editor, lyrics,
+               mcp_server, playlists, pristine)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -432,6 +433,59 @@ def pristine_apply(params, emit):
     except Exception as error:  # the files are already changed and backed up
         emit(f"Catalog refresh skipped: {error}")
     return result
+
+
+# ---- MCP surface --------------------------------------------------------------------------
+
+@method()
+def mcp_audit_list(params, emit):
+    return {"items": catalog.Catalog().mcp_audit_list(params.get("limit", 100))}
+
+
+@method()
+def mcp_approvals_list(params, emit):
+    return {"items": catalog.Catalog().mcp_approval_list(params.get("pending_only", True))}
+
+
+@method(heavy=True)
+def mcp_approval_decide(params, emit):
+    """Only the local app can approve a proposed write. Approval executes it."""
+    approval_id = str(params.get("id", ""))
+    approved = bool(params.get("approved"))
+    store = catalog.Catalog()
+    if not store.mcp_approval_decide(approval_id, approved):
+        raise RpcError("approval is not pending", "missing")
+    if not approved:
+        store.mcp_audit("local-app", "mcp_reject", {"id": approval_id}, "rejected")
+        return {"status": "rejected"}
+    try:
+        result = mcp_server.execute_approval(approval_id)
+    except Exception as error:
+        store.mcp_audit("local-app", "mcp_approve", {"id": approval_id}, str(error))
+        raise RpcError(str(error), "edit") from error
+    store.mcp_audit("local-app", "mcp_approve", {"id": approval_id}, "applied")
+    return {"status": "applied", "result": result}
+
+
+@method()
+def mcp_servers_list(params, emit):
+    return {"items": catalog.Catalog().mcp_servers_list()}
+
+
+@method()
+def mcp_server_add(params, emit):
+    return {"item": catalog.Catalog().mcp_server_add(params["name"], params.get("config", {}))}
+
+
+@method()
+def mcp_server_update(params, emit):
+    return {"item": catalog.Catalog().mcp_server_update(
+        params["id"], params.get("name"), params.get("config"), params.get("enabled"))}
+
+
+@method()
+def mcp_server_remove(params, emit):
+    return {"removed": catalog.Catalog().mcp_server_remove(params["id"])}
 
 
 # ---- server -------------------------------------------------------------------------------

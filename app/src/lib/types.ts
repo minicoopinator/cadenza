@@ -210,6 +210,32 @@ export interface PristineApplyResult {
   skipped: Record<string, string>;
 }
 
+export interface McpApproval {
+  id: string;
+  created_ns: number;
+  host: string;
+  tool: string;
+  args_json: string;
+  plan_json: string;
+  status: string;
+}
+
+export interface McpAudit {
+  id: number;
+  created_ns: number;
+  host: string;
+  tool: string;
+  args_json: string;
+  result_summary: string;
+}
+
+export interface McpServerConfig {
+  id: number;
+  name: string;
+  config_json: string;
+  enabled: number;
+}
+
 export interface PlaylistSummary {
   relative: string;
   name: string;

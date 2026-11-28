@@ -6,9 +6,11 @@ metadata lives in a local SQLite database with FTS5 full-text search.
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -117,6 +119,29 @@ CREATE TABLE IF NOT EXISTS tag_values (
     PRIMARY KEY(file_id, field, position)
 );
 CREATE INDEX IF NOT EXISTS tag_values_field ON tag_values(field, value);
+CREATE TABLE IF NOT EXISTS mcp_audit (
+    id INTEGER PRIMARY KEY,
+    created_ns INTEGER NOT NULL,
+    host TEXT NOT NULL DEFAULT '',
+    tool TEXT NOT NULL,
+    args_json TEXT NOT NULL DEFAULT '{}',
+    result_summary TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS mcp_approvals (
+    id TEXT PRIMARY KEY,
+    created_ns INTEGER NOT NULL,
+    host TEXT NOT NULL DEFAULT '',
+    tool TEXT NOT NULL,
+    args_json TEXT NOT NULL DEFAULT '{}',
+    plan_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1
+);
 """
 
 
@@ -547,6 +572,119 @@ class Catalog:
             "parser_version": PARSER_VERSION, "fts": self.has_fts,
             "database": str(self.db_path),
         }
+
+    def track(self, file_id):
+        """One track by catalog id, or ``None``. Never takes a filesystem path."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT f.id AS file_id, f.path, f.root_id, r.path AS root_path, "
+                "f.size, f.mtime_ns, t.* FROM tracks t "
+                "JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id "
+                "WHERE f.id=? AND f.missing=0", (int(file_id),)).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        try:
+            item["relative"] = Path(item["path"]).relative_to(item["root_path"]).as_posix()
+        except ValueError:
+            item["relative"] = Path(item["path"]).name
+        return item
+
+    # ---- MCP audit and approvals ---------------------------------------------------------
+
+    def mcp_audit(self, host, tool, args=None, summary=""):
+        """Record one MCP call. Host identity is informational, never an authority."""
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO mcp_audit(created_ns, host, tool, args_json, result_summary) "
+                "VALUES(?, ?, ?, ?, ?)",
+                (time.time_ns(), str(host or "")[:200], str(tool)[:120],
+                 json.dumps(args or {}, ensure_ascii=False, default=str)[:8000],
+                 str(summary)[:2000]))
+            db.commit()
+
+    def mcp_audit_list(self, limit=100):
+        with self.connection() as db:
+            rows = db.execute(
+                "SELECT id, created_ns, host, tool, args_json, result_summary "
+                "FROM mcp_audit ORDER BY id DESC LIMIT ?",
+                (min(1000, max(1, int(limit))),)).fetchall()
+        return [dict(row) for row in rows]
+
+    def mcp_approval_create(self, tool, args=None, host="", plan=None):
+        """Queue a proposed write; nothing is applied until it is approved locally."""
+        approval_id = uuid.uuid4().hex
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO mcp_approvals(id, created_ns, host, tool, args_json, plan_json, status) "
+                "VALUES(?, ?, ?, ?, ?, ?, 'pending')",
+                (approval_id, time.time_ns(), str(host or "")[:200], str(tool)[:120],
+                 json.dumps(args or {}, ensure_ascii=False, default=str)[:8000],
+                 json.dumps(plan or {}, ensure_ascii=False, default=str)[:8000]))
+            db.commit()
+        return approval_id
+
+    def mcp_approval_list(self, pending_only=True):
+        clause = "WHERE status='pending'" if pending_only else ""
+        with self.connection() as db:
+            rows = db.execute(
+                f"SELECT * FROM mcp_approvals {clause} ORDER BY created_ns DESC LIMIT 200"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mcp_approval_get(self, approval_id):
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM mcp_approvals WHERE id=?",
+                             (str(approval_id),)).fetchone()
+        return dict(row) if row else None
+
+    def mcp_approval_decide(self, approval_id, approved):
+        """Mark a queued write approved or rejected. Only the app can call this."""
+        with self.connection() as db:
+            cursor = db.execute(
+                "UPDATE mcp_approvals SET status=? WHERE id=? AND status='pending'",
+                ("approved" if approved else "rejected", str(approval_id)))
+            db.commit()
+        return bool(cursor.rowcount)
+
+    def mcp_servers_list(self):
+        with self.connection() as db:
+            rows = db.execute("SELECT * FROM mcp_servers ORDER BY id").fetchall()
+        return [dict(row) for row in rows]
+
+    def mcp_server_add(self, name, config):
+        with self.connection() as db:
+            cursor = db.execute(
+                "INSERT INTO mcp_servers(name, config_json, enabled) VALUES(?, ?, 1)",
+                (str(name)[:200], json.dumps(config or {}, ensure_ascii=False)))
+            server_id = cursor.lastrowid
+            db.commit()
+        return self.mcp_server_get(server_id)
+
+    def mcp_server_get(self, server_id):
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM mcp_servers WHERE id=?",
+                             (int(server_id),)).fetchone()
+        return dict(row) if row else None
+
+    def mcp_server_update(self, server_id, name=None, config=None, enabled=None):
+        current = self.mcp_server_get(server_id)
+        if not current:
+            return None
+        with self.connection() as db:
+            db.execute("UPDATE mcp_servers SET name=?, config_json=?, enabled=? WHERE id=?",
+                       (str(name) if name is not None else current["name"],
+                        json.dumps(config, ensure_ascii=False) if config is not None else current["config_json"],
+                        int(bool(enabled)) if enabled is not None else current["enabled"],
+                        int(server_id)))
+            db.commit()
+        return self.mcp_server_get(server_id)
+
+    def mcp_server_remove(self, server_id):
+        with self.connection() as db:
+            cursor = db.execute("DELETE FROM mcp_servers WHERE id=?", (int(server_id),))
+            db.commit()
+        return bool(cursor.rowcount)
 
     def all_tracks(self, limit=None):
         """Compact track list for the playlist builder."""

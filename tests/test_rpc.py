@@ -118,3 +118,40 @@ def test_pristine_scan_apply_and_undo_over_rpc(monkeypatch, tmp_path, library):
                   monkeypatch, tmp_path)
     assert undone[6]["result"]["restored"] == 1
     assert (library / track).read_bytes() == original
+
+
+def test_mcp_approval_and_audit_over_rpc(monkeypatch, tmp_path, library):
+    from cadenza import catalog
+
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    store = catalog.Catalog()
+    approval_id = store.mcp_approval_create(
+        "hygiene_apply_preview", {"root_id": 1}, "host", {"root_id": 1, "paths": []})
+    listed = call({"id": 3, "method": "mcp_approvals_list"}, monkeypatch, tmp_path)
+    assert any(item["id"] == approval_id for item in listed[3]["result"]["items"])
+
+    store.mcp_audit("host", "catalog_stats", {}, "12 tracks")
+    audit = call({"id": 4, "method": "mcp_audit_list"}, monkeypatch, tmp_path)
+    assert audit[4]["result"]["items"][0]["tool"] == "catalog_stats"
+
+    decided = call({"id": 5, "method": "mcp_approval_decide",
+                    "params": {"id": approval_id, "approved": False}}, monkeypatch, tmp_path)
+    assert decided[5]["result"]["status"] == "rejected"
+    assert store.mcp_approval_get(approval_id)["status"] == "rejected"
+
+
+def test_mcp_server_config_over_rpc(monkeypatch, tmp_path):
+    added = call({"id": 1, "method": "mcp_server_add",
+                  "params": {"name": "metadata", "config": {"command": ["python", "-m", "x"]}}},
+                 monkeypatch, tmp_path)
+    server_id = added[1]["result"]["item"]["id"]
+    servers = call({"id": 2, "method": "mcp_servers_list"}, monkeypatch, tmp_path)
+    assert servers[2]["result"]["items"][0]["name"] == "metadata"
+    updated = call({"id": 3, "method": "mcp_server_update",
+                    "params": {"id": server_id, "enabled": False}}, monkeypatch, tmp_path)
+    assert updated[3]["result"]["item"]["enabled"] == 0
+    removed = call({"id": 4, "method": "mcp_server_remove", "params": {"id": server_id}},
+                   monkeypatch, tmp_path)
+    assert removed[4]["result"]["removed"] is True

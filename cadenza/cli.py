@@ -101,6 +101,16 @@ def cmd_undo(args):
     return 0
 
 
+def cmd_mcp(args):
+    try:
+        from . import mcp_server
+    except ImportError as error:
+        print(f"cadenza: MCP support needs the 'mcp' extra ({error})", file=sys.stderr)
+        return 2
+    mcp_server.main()
+    return 0
+
+
 def cmd_playlist_new(args):
     items = _catalog(args).all_tracks()
     paths = core.tracks_matching(items, args.artist, args.album, args.genre)
@@ -190,6 +200,9 @@ def parser():
     s = sub.add_parser("undo", help="undo the last tag/cover edit")
     s.add_argument("operation", nargs="?")
     s.set_defaults(func=cmd_undo)
+
+    s = sub.add_parser("mcp", help="serve the local read-only MCP server over stdio")
+    s.set_defaults(func=cmd_mcp)
 
     playlist = sub.add_parser("playlist").add_subparsers(dest="action", required=True)
     s = playlist.add_parser("new", help="write an .m3u8 from an artist/album/genre")
