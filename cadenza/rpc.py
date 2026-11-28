@@ -17,7 +17,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import (__version__, ai_art, catalog, cleanup, core, curator, editor, fields, lyrics,
+from . import (__version__, ai_art, catalog, cleanup, core, curator, editor, fields, graph, lyrics,
                mcp_server, playlists, playerctl, pristine, profiles, replaygain)
 from .paths import PathEscape
 
@@ -275,6 +275,92 @@ def curate_playlist(params, emit):
     try:
         return curator.curate(params, emit)
     except curator.CurateError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_modes(params, emit):
+    """Path modes and edge-source labels for the Music Map."""
+    return {"modes": [{"id": key, "label": label} for key, label in graph.MODE_LABELS.items()]}
+
+
+@method()
+def graph_summary(params, emit):
+    return graph.summary()
+
+
+@method()
+def graph_search(params, emit):
+    return {"items": graph.search(q=params.get("q", ""), kind=params.get("kind"),
+                                  limit=params.get("limit", 20))}
+
+
+@method(heavy=True)
+def graph_rebuild(params, emit):
+    """Rebuild local/cached edges. Explicit action; no network calls."""
+    return graph.rebuild(emit=emit, external=bool(params.get("external", True)))
+
+
+@method(heavy=True)
+def graph_external_refresh(params, emit):
+    """Opt-in MusicBrainz/Wikidata relationship lookup into the local cache."""
+    try:
+        return graph.external_refresh(params=params, emit=emit)
+    except graph.GraphError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_neighbors(params, emit):
+    try:
+        return graph.neighbors(catalog.Catalog(), params.get("node"),
+                               depth=params.get("depth", 1), mode=params.get("mode", "mixed"),
+                               limit=params.get("limit", graph.MAX_NEIGHBORS))
+    except graph.GraphError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_degrees(params, emit):
+    try:
+        return graph.degrees(catalog.Catalog(), params.get("node"),
+                             depth=params.get("depth", 3), mode=params.get("mode", "mixed"))
+    except graph.GraphError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_path(params, emit):
+    """Weighted, edge-disjoint alternatives with visible source chips."""
+    try:
+        return graph.paths(catalog.Catalog(), params.get("from_node"), params.get("to_node"), params)
+    except graph.GraphError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_explain(params, emit):
+    try:
+        return graph.explain(catalog.Catalog(), params)
+    except graph.GraphError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_path_tracks(params, emit):
+    """A visible path becomes an editable local-track draft, never a silent write."""
+    try:
+        return graph.path_tracks(catalog.Catalog(), params)
+    except graph.GraphError as error:
+        raise RpcError(str(error), "bad") from error
+
+
+@method()
+def graph_update_edge(params, emit):
+    """Local write: add a user link or hide/unhide an edge."""
+    try:
+        return graph.update_edge(catalog.Catalog(), params)
+    except (graph.GraphError, ValueError) as error:
         raise RpcError(str(error), "bad") from error
 
 

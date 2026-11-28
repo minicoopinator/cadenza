@@ -1,5 +1,5 @@
 /** Top-level navigation destinations. Tools live inside the library workspace. */
-export type PageId = "library" | "batch" | "playlists" | "hygiene" | "settings" | "about";
+export type PageId = "library" | "batch" | "playlists" | "map" | "hygiene" | "settings" | "about";
 
 /** A standalone profile opened from a card, the table or the Inspector. */
 export type ProfileTarget =
@@ -510,6 +510,54 @@ export interface PromptParse {
   name: string; constraints: CurateConstraints; length?: number | null;
   notes: string[]; source: string;
 }
+
+export interface GraphNode {
+  id: string; kind: string; name: string; detail: string; path: string; root_path: string;
+  local_track_count: number; mbid: string; wikidata_qid: string; disliked: number;
+  degree: number; centrality: number; updated_ns: number; hops?: number;
+}
+
+export interface GraphEdge {
+  id: number; from_id: string; to_id: string; relation: string; weight: number;
+  confidence: number; source: string; source_url: string; evidence: string;
+  license: string; attribution: string; fetched_ns: number;
+  user_confirmed: number; user_hidden: number;
+  from_kind?: string; to_kind?: string; from_disliked?: number; to_disliked?: number;
+}
+
+export interface GraphMode { id: string; label: string }
+export interface GraphSummary {
+  nodes: number; edges: number; hidden: number;
+  sources: Array<{ source: string; count: number }>;
+  kinds: Array<{ kind: string; count: number }>;
+}
+export interface GraphRebuild { nodes: number; edges: number }
+export interface GraphNeighbors {
+  node: string; mode: string; depth: number; nodes: GraphNode[]; edges: GraphEdge[]; total: number;
+}
+export interface GraphDegrees {
+  node: string; depth: number; mode: string; counts: Record<string, number>; total: number;
+}
+export interface GraphPath {
+  nodes: string[]; labels?: string[]; edges: GraphEdge[]; hops: number; cost: number;
+  chips: string[]; sources: string[];
+}
+export interface GraphPaths {
+  from: GraphNode; to: GraphNode; mode: string; paths: GraphPath[];
+  message?: string; degrees?: { from: number; to: number };
+}
+export interface GraphExplanation {
+  from: string; to: string; hops: number; cost: number; summary: string; sources: string[];
+  steps: Array<{
+    from_id: string; to_id: string; relation: string; source: string; source_url: string;
+    evidence: string; license: string; attribution: string; chip: string;
+  }>;
+}
+export interface GraphTrackItem {
+  path: string; relative: string; title: string; artist: string; album: string;
+  year: number | null; duration_ms: number | null; score: number; reason: string; chips: string[];
+}
+export interface GraphPathTracks { items: GraphTrackItem[]; total: number; nodes: string[] }
 
 export const DEFAULT_CURATE_CONSTRAINTS: CurateConstraints = {
   exclude_live: false, exclude_covers: false, year_min: null, year_max: null,

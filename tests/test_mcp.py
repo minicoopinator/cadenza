@@ -6,7 +6,7 @@ from mcp import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
 from mcp.types import Implementation
 
-from cadenza import catalog, editor, mcp_server, pristine
+from cadenza import catalog, editor, graph, mcp_server, pristine
 
 from make_test_library import build
 
@@ -86,6 +86,37 @@ def test_rejected_plan_cannot_execute(monkeypatch, tmp_path, library):
     with pytest.raises(editor.EditError, match="not active"):
         mcp_server.execute_approval(approval_id)
     assert store.mcp_approval_decide(approval_id, False) is False  # no longer pending
+
+
+def test_graph_read_tools_and_approval_gated_writes(monkeypatch, tmp_path, library):
+    store = tools(monkeypatch, tmp_path, library)
+    graph.rebuild(store, emit=None, external=False)
+    answers = call_tools([("graph_degrees", {"node": "Alice Ash", "depth": 2}),
+                          ("graph_neighbors", {"node": "Alice Ash", "depth": 2})])
+    assert all(not answer.is_error for answer in answers)
+    assert text(answers[0])["total"] > 0
+    assert text(answers[1])["total"] > 0
+
+    answer = call_tools([("graph_add_user_edge", {
+        "from_node": "Alice Ash", "to_node": "Carl Clay",
+        "relation": "user_linked", "evidence": "MCP proposal"})])[0]
+    assert not answer.is_error
+    pending = text(answer)
+    approval_id = pending["approval_id"]
+    record = store.mcp_approval_get(approval_id)
+    assert record["status"] == "pending"
+    assert json.loads(record["plan_json"])["relation"] == "user_linked"
+    with pytest.raises(editor.EditError, match="not active"):
+        mcp_server.execute_approval(approval_id)
+    assert store.mcp_approval_decide(approval_id, True)
+    result = mcp_server.execute_approval(approval_id)
+    assert result["source"] == "user"
+    assert store.mcp_approval_get(approval_id)["status"] == "applied"
+
+    explained = call_tools([("graph_explain", {
+        "nodes": [result["from_id"], result["to_id"]]})])[0]
+    assert not explained.is_error
+    assert text(explained)["sources"] == ["user"]
 
 
 def test_approved_pristine_plan_changes_only_listed_frames(monkeypatch, tmp_path, library):

@@ -11,17 +11,18 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import __version__, catalog, cleanup, core, editor, playlists, pristine
+from . import __version__, catalog, cleanup, core, editor, graph, playlists, pristine
 
 # Keep this list in sync with the read-only tool names below. Anything not here
 # that mutates files must go through queue_approval().
 READ_TOOLS = (
     "catalog_stats", "catalog_query", "catalog_search", "track_get",
     "playlist_list", "hygiene_preview", "pristine_preview", "sources_list",
+    "graph_neighbors", "graph_degrees", "graph_path", "graph_explain",
 )
 WRITE_TOOLS = (
     "hygiene_apply_preview", "pristine_apply_preview", "tags_apply_preview",
-    "playlist_create",
+    "playlist_create", "graph_add_user_edge", "graph_hide_edge",
 )
 
 # Offline description of providers. Nothing is contacted here.
@@ -108,6 +109,13 @@ def execute_approval(approval_id):
                                      plan.get("tracks", []), plan.get("folder", "Playlists"),
                                      overwrite=False)
         result = {"file": result.name, "count": len(plan.get("tracks", []))}
+    elif tool == "graph_add_user_edge":
+        result = graph.update_edge(store, {
+            "action": "link", "from_node": plan["from_id"], "to_node": plan["to_id"],
+            "relation": plan["relation"], "evidence": plan.get("evidence", "Added by MCP host"),
+        })
+    elif tool == "graph_hide_edge":
+        result = graph.update_edge(store, {"action": "hide", "edge_id": plan["edge_id"]})
     else:
         raise editor.EditError(f"unknown approval type {tool}")
 
@@ -195,6 +203,51 @@ def build_server():
         _audit(ctx, "sources_list", {}, f"{len(SOURCES)} sources")
         return list(SOURCES)
 
+    @server.tool(description="Visible graph neighbours with source and evidence chips.")
+    def graph_neighbors(ctx: Context, node: str, depth: int = 1,
+                        mode: str = "mixed") -> dict:
+        try:
+            result = graph.neighbors(catalog.Catalog(), node, depth, mode)
+        except graph.GraphError as error:
+            raise ValueError(str(error)) from error
+        _audit(ctx, "graph_neighbors", {"node": node, "depth": depth, "mode": mode},
+               f"{result['total']} neighbours")
+        return result
+
+    @server.tool(description="BFS degree counts for one graph node.")
+    def graph_degrees(ctx: Context, node: str, depth: int = 3,
+                      mode: str = "mixed") -> dict:
+        try:
+            result = graph.degrees(catalog.Catalog(), node, depth, mode)
+        except graph.GraphError as error:
+            raise ValueError(str(error)) from error
+        _audit(ctx, "graph_degrees", {"node": node, "depth": depth, "mode": mode},
+               f"{result['total']} reachable")
+        return result
+
+    @server.tool(description="Weighted best paths with reason chips; never writes files.")
+    def graph_path(ctx: Context, from_node: str, to_node: str, mode: str = "mixed",
+                   max_depth: int = 6, limit: int = 3) -> dict:
+        try:
+            result = graph.paths(catalog.Catalog(), from_node, to_node,
+                                 {"mode": mode, "max_depth": max_depth, "limit": limit})
+        except graph.GraphError as error:
+            raise ValueError(str(error)) from error
+        _audit(ctx, "graph_path", {"from": from_node, "to": to_node, "mode": mode},
+               f"{len(result['paths'])} paths")
+        return result
+
+    @server.tool(description="Explain a visible edge or path with source chips.")
+    def graph_explain(ctx: Context, nodes: list[str] | None = None,
+                      from_node: str = "", to_node: str = "") -> dict:
+        params = {"nodes": nodes or [], "from_node": from_node, "to_node": to_node}
+        try:
+            result = graph.explain(catalog.Catalog(), params)
+        except graph.GraphError as error:
+            raise ValueError(str(error)) from error
+        _audit(ctx, "graph_explain", params, f"{result['hops']} hop(s)")
+        return result
+
     def _queue(ctx, tool, args, plan):
         approval_id = queue_approval(tool, args, _host(ctx), plan)
         _audit(ctx, tool, args, f"pending approval {approval_id}")
@@ -230,6 +283,32 @@ def build_server():
         plan = {"root_id": root_id, "name": name, "tracks": tracks, "folder": folder}
         return _queue(ctx, "playlist_create",
                       {"root_id": root_id, "name": name, "file_ids": file_ids}, plan)
+
+    @server.tool(description="Propose a user graph link. Creates a pending approval.")
+    def graph_add_user_edge(ctx: Context, from_node: str, to_node: str,
+                            relation: str = "user_linked",
+                            evidence: str = "Added by local MCP host") -> dict:
+        store = catalog.Catalog()
+        if relation not in graph.USER_RELATIONS and relation != "user_linked":
+            raise ValueError(f"unsupported relation {relation}")
+        try:
+            left = graph.resolve(store, from_node)["id"]
+            right = graph.resolve(store, to_node)["id"]
+        except graph.GraphError as error:
+            raise ValueError(str(error)) from error
+        args = {"from_node": from_node, "to_node": to_node, "relation": relation,
+                "evidence": evidence}
+        plan = {"from_id": left, "to_id": right, "relation": relation, "evidence": evidence}
+        return _queue(ctx, "graph_add_user_edge", args, plan)
+
+    @server.tool(description="Propose hiding a graph edge. Creates a pending approval.")
+    def graph_hide_edge(ctx: Context, edge_id: int) -> dict:
+        with catalog.Catalog().connection() as db:
+            row = db.execute("SELECT id FROM graph_edges WHERE id=?", (int(edge_id),)).fetchone()
+        if not row:
+            raise ValueError(f"unknown graph edge {edge_id}")
+        return _queue(ctx, "graph_hide_edge", {"edge_id": int(edge_id)},
+                      {"edge_id": int(edge_id)})
 
     return server
 

@@ -190,6 +190,42 @@ CREATE TABLE IF NOT EXISTS profile_notes (
     updated_ns INTEGER NOT NULL,
     PRIMARY KEY(entity_type, entity_key)
 );
+-- Music Map. Edges carry their source and evidence; hidden edges stay hidden.
+CREATE TABLE IF NOT EXISTS graph_nodes (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    root_path TEXT NOT NULL DEFAULT '',
+    local_track_count INTEGER NOT NULL DEFAULT 0,
+    mbid TEXT NOT NULL DEFAULT '',
+    wikidata_qid TEXT NOT NULL DEFAULT '',
+    disliked INTEGER NOT NULL DEFAULT 0,
+    degree INTEGER NOT NULL DEFAULT 0,
+    centrality REAL NOT NULL DEFAULT 0,
+    updated_ns INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS graph_edges (
+    id INTEGER PRIMARY KEY,
+    from_id TEXT NOT NULL,
+    to_id TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    weight REAL NOT NULL DEFAULT 1,
+    confidence REAL NOT NULL DEFAULT 1,
+    source TEXT NOT NULL,
+    source_url TEXT NOT NULL DEFAULT '',
+    evidence TEXT NOT NULL DEFAULT '',
+    license TEXT NOT NULL DEFAULT '',
+    attribution TEXT NOT NULL DEFAULT '',
+    fetched_ns INTEGER NOT NULL DEFAULT 0,
+    user_confirmed INTEGER NOT NULL DEFAULT 0,
+    user_hidden INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(from_id, to_id, relation, source)
+);
+CREATE INDEX IF NOT EXISTS graph_edges_from ON graph_edges(from_id, relation);
+CREATE INDEX IF NOT EXISTS graph_edges_to ON graph_edges(to_id, relation);
+CREATE INDEX IF NOT EXISTS graph_nodes_kind ON graph_nodes(kind, name COLLATE NOCASE);
 """
 
 

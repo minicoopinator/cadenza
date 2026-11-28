@@ -6,6 +6,8 @@ import type {
   ImageModelResult, AlbumMetadata, AlbumDetail, AlbumProfile, ArtistMetadata, ArtistProfile,
   FieldRegistry, ProfileNote, TrackProfile,
   CurateConstraints, CurateResult, CuratorMode, PromptParse,
+  GraphDegrees, GraphExplanation, GraphMode, GraphNeighbors, GraphNode, GraphPathTracks,
+  GraphPaths, GraphRebuild, GraphSummary,
   LibraryData, LibraryFolders, LibraryKind, MetadataSource,
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
@@ -241,6 +243,30 @@ export const core = {
               hotness: number; constraints: CurateConstraints; pinned: string[]; excluded: string[]; name: string },
     onProgress?: Progress, onRequest?: RequestId,
   ) => call<CurateResult>("curate_playlist", params, onProgress, onRequest),
+
+  graphModes: () => call<{ modes: GraphMode[] }>("graph_modes"),
+  graphSummary: () => call<GraphSummary>("graph_summary"),
+  graphSearch: (params: { q: string; kind?: string; limit?: number }) =>
+    call<{ items: GraphNode[] }>("graph_search", params),
+  graphRebuild: (params: { external?: boolean } = {}, onProgress?: Progress, onRequest?: RequestId) =>
+    call<GraphRebuild>("graph_rebuild", params, onProgress, onRequest),
+  graphExternalRefresh: (params: { node?: string; name?: string },
+    onProgress?: Progress, onRequest?: RequestId) =>
+    call<{ name: string; cached_facts: Record<string, number>; graph: GraphRebuild }>(
+      "graph_external_refresh", params, onProgress, onRequest),
+  graphNeighbors: (params: { node: string; depth?: number; mode?: string; limit?: number }) =>
+    call<GraphNeighbors>("graph_neighbors", params),
+  graphDegrees: (params: { node: string; depth?: number; mode?: string }) =>
+    call<GraphDegrees>("graph_degrees", params),
+  graphPath: (params: { from_node: string; to_node: string; mode?: string;
+    max_depth?: number; limit?: number }) => call<GraphPaths>("graph_path", params),
+  graphPathTracks: (params: { nodes: string[]; limit?: number }) =>
+    call<GraphPathTracks>("graph_path_tracks", params),
+  graphExplain: (params: { nodes?: string[]; from_node?: string; to_node?: string }) =>
+    call<GraphExplanation>("graph_explain", params),
+  graphUpdateEdge: (params: { action: "hide" | "unhide" | "link"; edge_id?: number;
+    from_node?: string; to_node?: string; relation?: string; evidence?: string }) =>
+    call<Record<string, unknown>>("graph_update_edge", params),
 
   tags: (path: string) => call<TagRow[]>("tags", { path }),
   tagsRead: (path: string, tracks: string[]) => call<TagRow[]>("tags_read", { path, tracks }),

@@ -13,6 +13,7 @@ import { AboutPage } from "./pages/AboutPage";
 import { BatchDeskPage } from "./pages/BatchDeskPage";
 import { HygienePage } from "./pages/HygienePage";
 import { LibraryPage } from "./pages/LibraryPage";
+import { MapPage } from "./pages/MapPage";
 import { PlaylistsPage } from "./pages/PlaylistsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -48,7 +49,8 @@ export default function App() {
           return;
         }
         const pages: Record<string, PageId> = {
-          "1": "library", "2": "batch", "3": "playlists", "4": "hygiene", "5": "settings", "6": "about",
+          "1": "library", "2": "batch", "3": "playlists", "4": "map",
+          "5": "hygiene", "6": "settings", "7": "about",
         };
         if (pages[event.key]) { event.preventDefault(); setPage(pages[event.key]); }
         return;
@@ -79,6 +81,7 @@ export default function App() {
                   {page === "library" && <LibraryPage />}
                   {page === "batch" && <BatchDeskPage />}
                   {page === "playlists" && <PlaylistsPage />}
+                  {page === "map" && <MapPage />}
                   {page === "hygiene" && <HygienePage />}
                   {page === "settings" && <SettingsPage />}
                   {page === "about" && <AboutPage />}

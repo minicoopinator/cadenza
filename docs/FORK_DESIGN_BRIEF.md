@@ -1,6 +1,6 @@
 # Fork Design Brief v0.1
 
-**Status:** frozen; Phase 3 — artist profiles, curation and Music Map (execution order in §20)
+**Status:** frozen; Phase 4 — MCP client and hardening (execution order in §20)
 **Date:** 2026-11-28
 **Scope:** fork DAPSync / Cadenza into a professional local music tagger, catalog, knowledge graph, playlist engine, and player.
 **Rule:** this document was reviewed and frozen before implementation began. Name, repository,
@@ -739,9 +739,9 @@ The implemented shell keeps navigation short and puts tools where the selection 
 5. Settings
 6. About
 
-The longer-term surfaces below remain part of the roadmap: dedicated Artist/Album/Track profile
-pages, Music Map, Genius-style curation, and Activity as a first-class page (Activity is currently a
-global drawer).
+Dedicated Artist/Album/Track profile pages, Genius-style curation and Music Map are now part of the
+workspace. Activity as a first-class page remains on the roadmap (Activity is currently a global
+drawer).
 
 ### Menu tree
 
@@ -1518,8 +1518,8 @@ features.
 | 6 | M8 — Local MCP server | done |
 | 7 | M5 — Artist/album/track profiles + provenance | done |
 | 8 | M7 — Genius-style curation | done |
-| 9 | M6 — Knowledge graph + Music Map | **next** |
-| 10 | M9 — MCP client + agent workflows | queued |
+| 9 | M6 — Knowledge graph + Music Map | done |
+| 10 | M9 — MCP client + agent workflows | **next** |
 | 11 | M10 — Hardening and release | queued |
 | 12 | M11 — Technical backlog | queued |
 
@@ -1669,16 +1669,21 @@ a name, length and constraints — never file IDs or an order.
 
 ---
 
-### M6 — Knowledge graph + Music Map (next)
+### M6 — Knowledge graph + Music Map (done)
 
-Deliverables:
+Delivered:
 
-- Graph tables and local edges (performed_by, contains_track, playlist_cooccurrence,
-  library_neighbor, user_linked) plus MusicBrainz/Wikidata relationship and influence edges.
-- React Flow canvas with expand/pin/hide/manual-link actions and per-edge source chips.
-- BFS degree count and weighted best-path search: "only my library", "known graph", "mixed".
-- Six-degrees view with multiple paths, reason chips, explain relationship, play path and save path
-  as playlist.
+- Graph tables (`graph_nodes`, `graph_edges`) built from local catalog facts, portable playlists and
+  the local metadata cache. Local edges include `performed_by`, `contains_track`, `same_genre`,
+  `playlist_cooccurrence`, `local_library_neighbor` and `user_linked`. MusicBrainz relationship and
+  Wikidata influence edges come only from cached, attributed facts fetched by an explicit action.
+- React Flow canvas with node expand/pin, edge hide, manual user links, per-edge source chips and a
+  visible evidence panel. Hidden edges are excluded from rebuilds, degree counts and path search.
+- BFS degree buckets and weighted, edge-disjoint best paths for "only my library", "known graph"
+  and "mixed" modes.
+- Six-degrees panel with multiple paths, reason chips, step-by-step explanation, local-track draft,
+  play, reorder/remove and save-as-playlist.
+- Local MCP tools for graph read/explain plus approval-gated user-link and hide-edge writes.
 
 Acceptance: every path/edge shows evidence and source; hidden edges stay hidden; a path can become
 an editable playlist draft.

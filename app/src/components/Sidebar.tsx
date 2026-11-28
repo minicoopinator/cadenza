@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import {
-  Activity, Disc3, Heart, Layers3, LibraryBig, ListMusic, Music2,
+  Activity, Disc3, Heart, Layers3, LibraryBig, ListMusic, Music2, Network,
   PanelLeftClose, PanelLeftOpen, Settings, Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -11,6 +11,7 @@ const NAV: { id: PageId; label: string; icon: typeof LibraryBig }[] = [
   { id: "library", label: "Library", icon: LibraryBig },
   { id: "batch", label: "Batch Desk", icon: Layers3 },
   { id: "playlists", label: "Playlists", icon: ListMusic },
+  { id: "map", label: "Music Map", icon: Network },
   { id: "hygiene", label: "Hygiene", icon: Sparkles },
   { id: "settings", label: "Settings", icon: Settings },
   { id: "about", label: "About", icon: Heart },
