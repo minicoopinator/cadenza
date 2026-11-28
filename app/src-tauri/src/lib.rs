@@ -52,19 +52,19 @@ fn spawn_core(app: &AppHandle, core: &Core) -> Result<(), String> {
             .ok()
             .and_then(|p| {
                 p.ancestors()
-                    .find(|a| a.join("neopod_companion").is_dir())
+                    .find(|a| a.join("cadenza").is_dir())
                     .map(|a| a.to_path_buf())
             })
-            .ok_or("cannot find neopod_companion package")?;
+            .ok_or("cannot find cadenza package")?;
         let py = if cfg!(windows) { "python" } else { "python3" };
         shell
             .command(py)
-            .args(["-m", "neopod_companion", "serve"])
+            .args(["-m", "cadenza", "serve"])
             .env("PYTHONPATH", root.to_string_lossy().to_string())
             .env("PYTHONUNBUFFERED", "1")
     } else {
         shell
-            .sidecar("neopod-core")
+            .sidecar("cadenza-core")
             .map_err(|e| e.to_string())?
             .args(["serve"])
     };
@@ -242,5 +242,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running NeoPod Companion");
+        .expect("error while running Cadenza");
 }

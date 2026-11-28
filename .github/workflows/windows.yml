@@ -53,12 +53,12 @@ jobs:
         run: |
           $hostLine = rustc -vV | Where-Object { $_ -match '^host:' } | Select-Object -First 1
           $triple = ($hostLine -split ':', 2)[1].Trim()
-          $sidecar = "app/src-tauri/binaries/neopod-core-$triple.exe"
+          $sidecar = "app/src-tauri/binaries/cadenza-core-$triple.exe"
           if (-not (Test-Path $sidecar)) { throw "Missing sidecar: $sidecar" }
           $reply = '{"id":1,"method":"ping","params":{}}' | & $sidecar serve
           if ($LASTEXITCODE -ne 0) { throw "Sidecar exited with code $LASTEXITCODE" }
           $answer = $reply | Where-Object { $_ -match '"id"\s*:\s*1' } | Select-Object -Last 1
-          if ($answer -notmatch '"ok"\s*:\s*true' -or $answer -notmatch '"protocol"\s*:\s*1') {
+          if ($answer -notmatch '"ok"\s*:\s*true' -or $answer -notmatch '"protocol"\s*:\s*2') {
             throw "Sidecar smoke test failed: $answer"
           }
           Write-Host $answer
@@ -77,7 +77,7 @@ jobs:
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
-          name: DAPSync-windows-x64
+          name: Cadenza-windows-x64
           path: |
             app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
             app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe

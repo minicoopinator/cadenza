@@ -1,11 +1,11 @@
 [package]
-name = "neopod-companion"
-version = "0.2.0"
+name = "cadenza"
+version = "0.1.0"
 edition = "2021"
-description = "DAPSync"
+description = "Cadenza — local-first music tagger, catalog, and playlist studio"
 
 [lib]
-name = "neopod_companion_lib"
+name = "cadenza_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

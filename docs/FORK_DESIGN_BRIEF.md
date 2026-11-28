@@ -1,0 +1,1725 @@
+# Fork Design Brief v0.1
+
+**Status:** proposed, pre-implementation  
+**Date:** 2026-11-28  
+**Scope:** fork DAPSync / Cadenza into a professional local music tagger, catalog, knowledge graph, playlist engine, and player.  
+**Rule:** this document must be reviewed and frozen before implementation code is written.
+
+---
+
+## 1. Product definition
+
+### One-sentence vision
+
+A fast, local-first desktop app that beats Mp3tag by combining pristine tagging, a persistent music catalog, an interactive music knowledge graph, intelligent playlist curation, artist/album profiles, and a good embedded player.
+
+### What the fork is
+
+- A professional tag editor for very large local music libraries.
+- A persistent, incremental music catalog that does not re-read every file when a folder changes.
+- A local music knowledge base: artists, releases, recordings, genres, relationships, images, bios, and provenance.
+- A Genius-like playlist engine that can curate playlists from two seed tracks, natural-language requests, graph paths, or saved rules.
+- An MCP-enabled app that can expose safe catalog tools to Claude, OpenCode, Hermes, and other MCP hosts, and optionally consume external MCP servers.
+- A desktop app with a serious embedded player and bottom queue.
+
+### What the fork is not
+
+- Not an SD-card builder.
+- Not a firmware utility.
+- Not a music streaming/downloading client.
+- Not a generic web scraper.
+- Not a cloud service.
+- Not an excuse to silently rewrite tags.
+
+### Working name
+
+Open decision. The brief uses “the Fork” until a product name is chosen.
+
+---
+
+## 2. Why fork instead of continuing DAPSync
+
+The current project already has valuable foundations:
+
+- Tauri desktop shell with React UI.
+- Safe Python tag engine with backup/undo.
+- Mutagen-based multi-format reading/writing.
+- Cover and lyrics workflows.
+- Progress/cancel/activity plumbing.
+- Native dialogs.
+- A modern UI direction.
+
+But its center of gravity is firmware preparation: `.echo` files, card roots, FAT32/exFAT assumptions, fingerprints, and device compatibility. The fork should remove that center and replace it with a catalog-first architecture.
+
+### Keep / remove / add
+
+| Area | Decision | Reason |
+|---|---|---|
+| Tauri + React shell | Keep | Good native desktop base |
+| Python sidecar RPC | Keep | Safe place for filesystem/tag logic |
+| Mutagen tag reading/writing | Keep | Best Python metadata library |
+| Safe temp-write/backup/undo engine | Keep and generalize | Core safety differentiator |
+| Cover resize/embed | Keep | Needed for tag hygiene |
+| Lyrics fetch/save | Keep, rename/catalog it | LRCLIB is a good source |
+| Activity center + cancel | Keep | Needed for large libraries |
+| `.echo` build, `library.db`, `covers.bin`, `scan.bin` | Remove | Firmware-specific |
+| Vendored firmware tools | Remove from fork | Licensing and scope simplicity |
+| Card detection/eject | Remove | General folders only |
+| Fixed 12-field tag schema | Replace | Need full tag standard breadth |
+| Full catalog DB | Add | Avoid full rescans |
+| Embedded player/queue | Add | Required by the fork vision |
+| Knowledge graph/profiles | Add | Main differentiator |
+| Hygiene rules | Add | “Pristine tags” feature |
+| MCP server/client | Add | Agent and integration layer |
+
+### Licensing decision
+
+The current repository is GPL-3.0-or-later and vendors GPL firmware code. The fork should remain **open source and GPL-3.0-or-later**. If closed-source/commercial licensing is ever desired, the fork must be rebuilt without the vendored firmware-derived code and any other GPL-derived components.
+
+---
+
+## 3. Product principles
+
+1. **Local-first.** The library works offline. Network data is cached metadata, not required infrastructure.
+2. **Never re-read unchanged files.** Incremental scan is the foundation, not an optimization.
+3. **AI proposes; deterministic engines decide and apply.** No hallucinated playlists or silent tag writes.
+4. **Everything is previewable and undoable.** Tags, hygiene, renames, playlist generation, metadata corrections.
+5. **Provenance everywhere.** Every external fact has a source, URL, fetched time, and license/terms note.
+6. **Track-level taste beats album-level assumptions.** Users may love two songs and hate the rest of an album.
+7. **Professional density.** Power users need tables, filters, columns, shortcuts, and batch actions without visual chaos.
+8. **No dark patterns.** No forced accounts, no hidden telemetry, no required cloud keys.
+9. **Playback is read-only.** Playing music never edits tags unless the user explicitly asks.
+10. **The app must remain usable without AI or MCP configured.**
+
+---
+
+## 4. High-level architecture
+
+```text
+┌──────────────────────────────────────────────────────────┐
+│ Tauri desktop shell                                      │
+│  React + TypeScript UI                                   │
+│  Library / Editor / Hygiene / Graph / Profiles / Player  │
+└───────────────┬───────────────────────────┬──────────────┘
+                │ typed JSON-RPC            │ native events
+                ▼                           ▼
+┌──────────────────────────────────────────────────────────┐
+│ Python core sidecar                                      │
+│  catalog.py     incremental scan + SQLite                │
+│  tags.py        full field registry + safe writes        │
+│  hygiene.py     cleanup rules + diff preview             │
+│  metadata.py    external providers + provenance          │
+│  graph.py       nodes/edges/path finding                 │
+│  curator.py     two-seed and natural-language playlists  │
+│  playerctl.py   queue/playback state bridge              │
+│  mcp_server.py  safe MCP tool surface                    │
+└───────────────┬───────────────────────────┬──────────────┘
+                ▼                           ▼
+┌───────────────────────┐     ┌────────────────────────────┐
+│ Local catalog.db      │     │ Audio playback provider    │
+│ SQLite + FTS5 + vec   │     │ WebAudio first, native     │
+│ files/tags/facts/     │     │ libmpv/libVLC later        │
+│ graph/taste/history   │     └────────────────────────────┘
+└───────────────────────┘
+```
+
+### Process model
+
+- Keep the existing JSON-lines Python sidecar for filesystem access, catalog, tag writes, hygiene, and metadata fetching.
+- Keep the Tauri Rust bridge as the host and permission boundary.
+- Add playback as a provider:
+  - Phase 1: HTML/Web Audio preview player for MP3 and common formats.
+  - Phase 2: native Rust-side provider using a pluggable backend. Preferred candidates: libmpv for capability, libVLC for broad codec support and permissive licensing. Final choice requires a spike.
+- All long operations remain heavy RPC jobs with progress and cancellation.
+
+---
+
+## 5. Libraries and frameworks
+
+### Python core
+
+| Need | Choice | Notes |
+|---|---|---|
+| Runtime | Python 3.10+ | Already required |
+| Audio metadata | `mutagen` | Already used; retain |
+| Image handling | `pillow` | Already used; retain |
+| Catalog DB | `sqlite3` stdlib | Zero dependency, WAL mode, FTS5 |
+| Vector similarity | `sqlite-vec` optional | Enable only if compiled/available; graceful fallback |
+| Fast JSON | `orjson` | Optional but recommended for large catalog responses |
+| HTTP client | `httpx` | Async-friendly, timeout/backoff control |
+| Fuzzy matching | `rapidfuzz` | Artist/title normalization and dedupe |
+| Numeric scoring | `numpy` | Similarity scoring; optional vector math |
+| Audio analysis | `librosa` / `soundfile` optional | Lazy-loaded, opt-in BPM/key/energy |
+| Quick hashing | `xxhash` | Move detection/fingerprint cache; stdlib hashlib fallback |
+| Schema validation | `pydantic` | RPC/MCP payload validation |
+| MCP server | official Python `mcp` SDK | Stdio first; Streamable HTTP optional |
+| Tests | `pytest` | Existing suite |
+
+Do not make audio analysis, AI, MCP, or network providers mandatory imports. A clean install must still tag and browse locally.
+
+### Frontend
+
+Already present and worth keeping:
+
+- React 19
+- TypeScript
+- Vite
+- Tailwind CSS 4
+- Zustand
+- TanStack Virtual
+- Radix UI primitives
+- Framer Motion
+- Lucide icons
+- Sonner toasts
+- dnd-kit
+- Tauri v2 APIs/plugins
+
+Add:
+
+| Need | Library |
+|---|---|
+| Data grid | TanStack Table + existing TanStack Virtual |
+| Graph canvas | `@xyflow/react` / React Flow |
+| Markdown rendering | `react-markdown` + `rehype-sanitize` |
+| Charts/mood plots | lightweight SVG/canvas or ECharts if needed |
+| Forms/validation | keep simple React state + generated types from core schemas |
+
+Avoid adding a second state-management system and avoid a heavy component library that fights the existing design.
+
+### Desktop/native
+
+- Tauri v2.
+- Native dialogs already available.
+- Add media keys/system integration only after the playback backend is chosen.
+- Windows/macOS/Linux builds via CI.
+
+---
+
+## 6. Data model
+
+Single local catalog database, e.g. `catalog.sqlite3`, stored in the OS app-data directory. Never inside the music library.
+
+### Core tables
+
+```sql
+meta(key TEXT PRIMARY KEY, value TEXT)
+
+roots(
+  id INTEGER PRIMARY KEY,
+  path TEXT UNIQUE,
+  label TEXT,
+  enabled INTEGER DEFAULT 1,
+  last_scan_ns INTEGER,
+  parser_version TEXT
+)
+
+files(
+  id INTEGER PRIMARY KEY,
+  root_id INTEGER,
+  path TEXT UNIQUE,
+  filename TEXT,
+  ext TEXT,
+  size INTEGER,
+  mtime_ns INTEGER,
+  ctime_ns INTEGER,
+  quick_hash TEXT,
+  seen_ns INTEGER,
+  missing INTEGER DEFAULT 0,
+  added_ns INTEGER,
+  modified_ns INTEGER
+)
+
+tracks(
+  file_id INTEGER PRIMARY KEY,
+  title TEXT,
+  artist TEXT,
+  album_artist TEXT,
+  album TEXT,
+  genre TEXT,
+  date TEXT,
+  year INTEGER,
+  track_no TEXT,
+  track_total TEXT,
+  disc_no TEXT,
+  disc_total TEXT,
+  duration_ms INTEGER,
+  bitrate INTEGER,
+  sample_rate INTEGER,
+  channels INTEGER,
+  codec TEXT,
+  rating REAL,
+  favorite INTEGER,
+  has_cover INTEGER,
+  has_lyrics INTEGER,
+  disease_flags TEXT
+)
+
+tag_values(
+  file_id INTEGER,
+  field TEXT,
+  value TEXT,
+  position INTEGER,
+  PRIMARY KEY(file_id, field, position)
+)
+
+raw_frames(
+  file_id INTEGER,
+  format TEXT,
+  frame_id TEXT,
+  description TEXT,
+  value BLOB,
+  PRIMARY KEY(file_id, format, frame_id, description)
+)
+```
+
+### Knowledge-layer tables
+
+```sql
+entities(
+  id INTEGER PRIMARY KEY,
+  kind TEXT,              -- artist, release, recording, work, genre, label, mood
+  canonical_name TEXT,
+  mbid TEXT,
+  wikidata_qid TEXT,
+  wikipedia_title TEXT,
+  country TEXT,
+  started TEXT,
+  ended TEXT,
+  image_path TEXT,
+  image_license TEXT,
+  image_attribution TEXT,
+  notes TEXT
+)
+
+aliases(
+  entity_id INTEGER,
+  alias TEXT,
+  source TEXT,
+  confidence REAL,
+  PRIMARY KEY(entity_id, alias, source)
+)
+
+sources(
+  id INTEGER PRIMARY KEY,
+  name TEXT,
+  url TEXT,
+  license TEXT,
+  enabled INTEGER,
+  terms_note TEXT
+)
+
+facts(
+  id INTEGER PRIMARY KEY,
+  entity_id INTEGER,
+  field TEXT,
+  value TEXT,
+  source_id INTEGER,
+  source_url TEXT,
+  fetched_ns INTEGER,
+  confidence REAL,
+  license TEXT,
+  attribution TEXT
+)
+
+graph_nodes(
+  entity_id INTEGER PRIMARY KEY,
+  degree INTEGER,
+  centrality REAL,
+  local_track_count INTEGER,
+  updated_ns INTEGER
+)
+
+graph_edges(
+  id INTEGER PRIMARY KEY,
+  from_id INTEGER,
+  to_id INTEGER,
+  relation TEXT,
+  weight REAL,
+  confidence REAL,
+  source_id INTEGER,
+  evidence TEXT,
+  user_confirmed INTEGER DEFAULT 0,
+  user_hidden INTEGER DEFAULT 0,
+  UNIQUE(from_id, to_id, relation, source_id)
+)
+```
+
+### Taste/playlist tables
+
+```sql
+playback_stats(
+  file_id INTEGER PRIMARY KEY,
+  play_count INTEGER,
+  skip_count INTEGER,
+  completed_count INTEGER,
+  last_played_ns INTEGER,
+  added_to_library_ns INTEGER
+)
+
+play_events(
+  id INTEGER PRIMARY KEY,
+  file_id INTEGER,
+  started_ns INTEGER,
+  ended_ns INTEGER,
+  completion_ratio REAL,
+  source TEXT
+)
+
+preferences(
+  id INTEGER PRIMARY KEY,
+  kind TEXT,              -- like, dislike, never, more_like, less_like
+  target_type TEXT,        -- file, artist, genre, mood, entity
+  target_id INTEGER,
+  weight REAL,
+  created_ns INTEGER,
+  source TEXT
+)
+
+playlists(
+  id INTEGER PRIMARY KEY,
+  name TEXT,
+  kind TEXT,               -- manual, smart, generated, graph_path
+  rule_json TEXT,
+  rationale TEXT,
+  created_ns INTEGER,
+  updated_ns INTEGER
+)
+
+playlist_tracks(
+  playlist_id INTEGER,
+  file_id INTEGER,
+  position INTEGER,
+  reason TEXT,
+  pinned INTEGER DEFAULT 0,
+  PRIMARY KEY(playlist_id, file_id)
+)
+```
+
+### Safety/history tables
+
+```sql
+operations(
+  id TEXT PRIMARY KEY,
+  kind TEXT,
+  created_ns INTEGER,
+  summary TEXT,
+  before_json TEXT,
+  after_json TEXT,
+  backup_path TEXT,
+  status TEXT
+)
+
+hygiene_rules(id TEXT PRIMARY KEY, name TEXT, pattern TEXT, flags TEXT, enabled INTEGER)
+hygiene_previews(id TEXT PRIMARY KEY, created_ns INTEGER, rule_json TEXT, diff_json TEXT)
+
+ai_jobs(id TEXT PRIMARY KEY, kind TEXT, model TEXT, prompt_hash TEXT, status TEXT, created_ns INTEGER)
+ai_cache(prompt_hash TEXT PRIMARY KEY, result_json TEXT, catalog_version TEXT, model TEXT, created_ns INTEGER)
+
+mcp_servers(id TEXT PRIMARY KEY, name TEXT, config_json TEXT, enabled INTEGER)
+mcp_audit(id INTEGER PRIMARY KEY, created_ns INTEGER, host TEXT, tool TEXT, args_json TEXT, result_summary TEXT)
+```
+
+### Indexing requirements
+
+- `files.path UNIQUE`
+- `files.mtime_ns`, `files.size`, `files.seen_ns`
+- `tracks.artist`, `tracks.album`, `tracks.genre`, `tracks.year`
+- FTS5 over title/artist/album/genre/path/file tags
+- Graph indexes on `(from_id, relation)`, `(to_id, relation)`
+- Playback indexes on `last_played_ns`, `play_count`
+
+---
+
+## 7. Incremental scan and catalog behavior
+
+This is the most important technical requirement.
+
+### Scan algorithm
+
+1. Enumerate paths with `os.scandir()`.
+2. For each candidate file:
+   - compare `path + size + mtime_ns + ctime_ns` to catalog row;
+   - if unchanged and timestamp is not suspiciously fresh, reuse cached tags;
+   - if changed/new, parse only that file.
+3. Use a parser-version hash so schema/tag changes invalidate deliberately.
+4. Use a worker pool for changed files only.
+5. Mark unseen files as `missing`, do not delete immediately.
+6. Reconcile renamed/moved files with `size + quick_hash`.
+7. Update cache rows immediately after our own tag writes.
+8. Emit progress/cancel events through heavy RPC.
+
+### Folder changes
+
+Changing folder/root must never trigger a full library re-read. It should:
+
+- load the existing catalog rows for the new root,
+- walk the new root,
+- parse only new/changed files,
+- mark previous root files as inactive but keep history unless the user removes the root.
+
+### Performance targets
+
+| Operation | Target |
+|---|---|
+| 100k path walk, no changes | < 10 s |
+| 100k unchanged-file scan | < 30 s |
+| Query + sort 50 rows | < 200 ms |
+| FTS search | < 300 ms |
+| Open artist profile | < 500 ms with cache |
+| UI frame budget | 60 fps typical, no blocking main thread |
+
+Targets are initial product goals and must be benchmarked with a synthetic library before UI work is finalized.
+
+---
+
+## 8. Tag engine
+
+### Field registry
+
+Replace the fixed `TAG_FIELDS` list with a canonical field registry:
+
+```text
+Core
+  title, artist, album artist, album, genre, date, year,
+  track, track total, disc, disc total, comment
+
+People
+  composer, lyricist, performer, conductor, producer,
+  engineer, mixer, remixer, narrator
+
+Album/release
+  label, catalog number, barcode, release type, country
+
+Identifiers
+  ISRC, MusicBrainz track ID, MusicBrainz album ID,
+  MusicBrainz artist ID, AcoustID, ASIN
+
+Sorting
+  title sort, artist sort, album sort, album artist sort
+
+Numbers/mood
+  BPM, key, energy, mood, rating
+
+Rights
+  copyright, publisher, copyright URL
+
+Extras
+  language, encoder, encoded by, original artist,
+  original release date, grouping, chapter data
+
+Custom
+  arbitrary raw frames, TXXX, WXXX, custom comment descriptions
+```
+
+### Format adapters
+
+One canonical field maps to per-format storage:
+
+- ID3: `TIT2`, `TPE1`, `TPE2`, `TALB`, `TCON`, `TDRC`, `TRCK`, `TPOS`, `TCOM`, `TPRO`, `TPE3`, `TXXX`, `WXXX`, `COMM`, `APIC`, etc.
+- MP4: `©nam`, `©ART`, `aART`, `©alb`, `©gen`, `©day`, `trkn`, `disk`, `©wrt`, `mvnm`, `mvin`, `volm`, `cprt`, custom atoms where supported.
+- Vorbis/FLAC/Ogg: `TITLE`, `ARTIST`, `ALBUMARTIST`, `ALBUM`, `GENRE`, `DATE`, `TRACKNUMBER`, `COMPOSER`, `MUSICBRAINZ_*`, etc.
+- APEv2 and ASF adapters retained for compatibility.
+
+### Multi-value fields
+
+Artists, genres, composers, and performers must support multiple values:
+
+- UI chips with add/remove.
+- Preserve separator rules per format.
+- Bulk append/remove/replace.
+
+### Safe write pipeline
+
+1. Read source file and raw tag snapshot.
+2. Write changed tags to temp file.
+3. Verify audio stream and tags.
+4. Backup original.
+5. Atomic replace.
+6. Update catalog row directly.
+7. Record operation for undo.
+
+---
+
+## 9. Hygiene / pristine tags
+
+Create a first-class **Hygiene** page.
+
+### Built-in rule groups
+
+- URL/site removal:
+  - `https?://...`
+  - `www....`
+  - bare domains
+  - `[site.com]`, `(site.com)`
+- Downloader/spam text:
+  - “Downloaded from …”
+  - “DL from …”
+  - “Uploaded by …”
+  - “Ripped by …”
+  - torrent/release-group signatures
+- Text normalization:
+  - curly quotes, zero-width chars, NBSP
+  - repeated spaces
+  - leading/trailing separators
+  - casing rules
+- Tag shape repair:
+  - `1/12` → track `1`, total `12`
+  - `01 - Title` → title `Title` when unambiguous
+  - duplicate genre/artist collapse
+  - artist alias normalization
+- Frame cleanup:
+  - empty frames
+  - selected `TXXX`/`WXXX`
+  - duplicate/parasite pictures
+- Cover hygiene:
+  - one front cover
+  - optional resize/embed policy
+  - remove duplicate art if user opts in
+
+### UI requirements
+
+- Rule checkboxes.
+- Diff preview per field: old → new.
+- “Apply to selection” and “Apply all filtered”.
+- Custom regex rule builder.
+- “Garbage score” filter.
+- One backup + one undo per hygiene batch.
+- No silent rewrites.
+
+---
+
+## 10. Embedded player
+
+The player is required for the fork.
+
+### Phase 1: preview/mini player
+
+- Bottom persistent player bar.
+- Play/pause, seek, previous/next, volume.
+- Queue drawer.
+- Local file playback via Web Audio/HTML Audio.
+- “Open with system player” fallback.
+- Export current queue to `.m3u8`.
+
+### Phase 2: serious playback provider
+
+- Native backend via libmpv or libVLC.
+- Gapless playback.
+- ReplayGain support.
+- Media keys.
+- Output device selection.
+- Queue persistence.
+- Crossfade optional.
+- Synced lyrics panel.
+
+### Playback data
+
+Playback updates local stats:
+
+- play count
+- skip count
+- completion ratio
+- last played
+- favorite/rating shortcuts
+
+Rules:
+
+- Stats stay in catalog DB by default.
+- Never write play counts into tags unless explicitly enabled.
+- Playback events can be disabled or cleared.
+- Playback is read-only against the music files.
+
+### Playlist reasons
+
+Every generated queued item may carry a reason:
+
+- “seed track”
+- “bridge between seeds”
+- “same artist you like”
+- “same mood/era”
+- “charting this week”
+- “deep cut”
+- “recommended by MCP source”
+
+---
+
+## 11. UI and menus
+
+### Design language
+
+- Desktop-first, dense but calm.
+- Professional tool feel, not a toy.
+- Dark and light themes must both be fully readable.
+- About remains last in sidebar.
+- Use panels and progressive disclosure; no single overloaded page.
+- Keep the current glass aesthetic only where it does not hurt density.
+
+### Main shell
+
+```text
+┌──────────────────────────────────────────────────────────┐
+│ Title / global search / command palette / sync status    │
+├────────┬─────────────────────────────────┬───────────────┤
+│ Nav    │ Main workspace                  │ Inspector     │
+│ rail   │ table/grid/editor/graph/profile │ context panel │
+│        │                                 │               │
+├────────┴─────────────────────────────────┴───────────────┤
+│ Player bar: art | track | transport | seek | queue | lyrics│
+└──────────────────────────────────────────────────────────┘
+```
+
+### Sidebar pages
+
+1. Library
+2. Tag Editor
+3. Bulk Tools
+4. Hygiene
+5. Artists
+6. Albums
+7. Playlists
+8. Music Map
+9. Discover
+10. Activity
+11. Settings
+12. About
+
+### Menu tree
+
+#### File
+
+- Add library folder
+- Add network/NAS folder
+- Open recent library
+- Close library
+- Import tags from CSV/JSON
+- Export tags to CSV/JSON
+- Export playlist as M3U8
+- Backup catalog database
+- Restore catalog backup
+- Exit
+
+#### Library
+
+- Incremental scan
+- Scan selected folder
+- Rebuild catalog from scratch
+- Verify file hashes
+- Find missing files
+- Saved views
+- Manage roots
+
+#### Edit
+
+- Undo
+- Redo
+- Edit selected tags
+- Apply to selection
+- Copy tags
+- Paste tags
+- Paste selected fields
+- Clear fields
+
+#### Selection
+
+- Select all
+- Select none
+- Invert selection
+- Select duplicates
+- Select missing cover
+- Select missing lyrics
+- Select hygiene candidates
+- Select by query
+
+#### View
+
+- Table / album grid / artist grid / graph
+- Density: comfortable / compact / spreadsheet
+- Toggle inspector
+- Toggle player
+- Toggle lyrics panel
+- Theme
+- Column configuration
+
+#### Tools
+
+- Rename from tags
+- Parse tags from filename
+- Auto-number tracks/discs
+- Normalize genres
+- Normalize artist aliases
+- Embed/replace cover
+- Fetch/save lyrics
+- Audio analysis
+- Hygiene rules
+
+#### Discover
+
+- Similar tracks
+- Similar artists
+- Two-seed playlist
+- Graph path playlist
+- Daily/weekly hotness
+- Blind-spot detector
+- Deep cuts
+- Start-here guides
+
+#### Playback
+
+- Play
+- Pause
+- Stop
+- Next/previous
+- Shuffle
+- Repeat
+- Queue
+- Save queue as playlist
+- Open with system player
+- Reveal in file manager
+
+#### Agents / MCP
+
+- Manage LLM providers
+- Manage MCP servers
+- Browse agent tools
+- Approval queue
+- MCP audit log
+- Clear AI cache
+
+#### Help
+
+- Keyboard shortcuts
+- Documentation
+- Data sources and licenses
+- Diagnostics
+- About
+
+### Keyboard shortcuts
+
+- `Ctrl/Cmd+K`: command palette
+- `Ctrl/Cmd+B`: toggle sidebar
+- `Ctrl/Cmd+1..9`: switch pages
+- `Ctrl/Cmd+Z`: undo
+- `Ctrl/Cmd+Shift+Z`: redo
+- `Ctrl/Cmd+S`: apply current edit
+- `Shift+?`: shortcut help
+- `Space`: play/pause when player focused
+- `Enter`: edit selected row
+- `Alt+Left/Right`: previous/next track
+- `F2`: rename selected file
+- `F3`: find in library
+
+### Key screens
+
+#### Library table
+
+- Virtualized rows.
+- Custom columns.
+- Multi-select.
+- Query bar.
+- Saved views.
+- Inline tag health indicators.
+- Cover thumbnails optional.
+
+#### Tag Editor
+
+- Sections: Basic, People, Album, Numbers, Identifiers, Sorting, Extras, Custom Frames, Art, Lyrics.
+- Multi-value chips.
+- Raw frame viewer for advanced users.
+- Diff before apply.
+
+#### Hygiene
+
+- Rule list.
+- Candidate list.
+- Diff preview.
+- Apply/undo.
+
+#### Artist profile
+
+- Hero image with source/attribution.
+- Bio from Wikipedia/Wikidata with source chips.
+- Discography: in library vs known releases.
+- Related artists graph.
+- Tag issues/actions.
+- Playlist actions.
+
+#### Album page
+
+- Cover variants.
+- Release facts.
+- Tracklist linked to local files.
+- Missing tracks.
+- Local tag health.
+
+#### Track page
+
+- All local copies.
+- Lyrics.
+- Playback stats.
+- Similar tracks.
+- Graph connections.
+- Edit/play/reveal actions.
+
+#### Playlist builder
+
+- Two seed slots.
+- Length: track count or duration.
+- Familiarity/discovery slider.
+- Hotness influence slider.
+- Hard constraints.
+- Candidate reasons.
+- Pin/swap/regenerate.
+
+#### Music Map
+
+- Infinite canvas.
+- Node types color-coded.
+- Expand/collapse neighbors.
+- Six-degrees path finder.
+- Explain path panel.
+- Play path/save path actions.
+
+---
+
+## 12. Artist/album/track profiles
+
+### Data model principle
+
+Local files remain the source of truth for tags. External metadata is cached, attributed, and editable. It never silently overwrites tags.
+
+### Artist profile contents
+
+- Canonical name and aliases.
+- Image with license/attribution.
+- Bio/context.
+- Timeline: formed, debut, lineup, inactivity/reunions.
+- Discography:
+  - releases in library
+  - missing known releases
+- Top tracks in library.
+- Related artists:
+  - similar by library
+  - influenced by
+  - influences
+  - collaborators
+  - same scene/label/era
+- Local notes.
+- Actions:
+  - normalize artist tags
+  - build playlist
+  - find similar
+  - show hygiene issues
+
+### Album/track contents
+
+- Release date, label, type, country.
+- Credits where sources provide them.
+- Cover variants with attribution.
+- Local file health.
+- Lyrics from user/LRCLIB only.
+- Optional AI meaning/inspiration summary from local lyrics.
+- No web-scraped copyrighted full lyrics.
+
+---
+
+## 13. Genius-style playlist engine
+
+### Two-seed curation
+
+User selects two tracks and asks for `x` tracks.
+
+Inputs:
+
+```json
+{
+  "seed_files": ["file:a", "file:b"],
+  "length": {"tracks": 30},
+  "familiarity": 0.55,
+  "adventure": 0.4,
+  "hotness": 0.2,
+  "constraints": {
+    "exclude_live": true,
+    "exclude_covers": true,
+    "year_min": null,
+    "year_max": null,
+    "max_per_artist": 3,
+    "only_library": true
+  }
+}
+```
+
+### Pipeline
+
+1. Build seed vectors from tags, graph relations, taste profile, and optional audio features.
+2. Retrieve candidate pool from:
+   - FTS/similar tracks
+   - graph neighbors
+   - same genre/mood/era
+   - high-rated tracks
+   - chart/hotness cache
+3. Score each candidate:
+   - similarity to seed A
+   - similarity to seed B
+   - blend score between seeds
+   - user taste score
+   - diversity penalty
+   - recently-played penalty
+   - novelty/adventure bonus
+   - hotness bonus
+   - hard-constraint filter
+4. Select with Maximal Marginal Relevance to balance relevance and diversity.
+5. Explain every pick.
+6. Present editable draft.
+7. Save/export/play after user approval.
+
+### LLM role
+
+The LLM may:
+
+- interpret “moody 70s piano stuff, not too sad”;
+- propose constraints;
+- name the playlist;
+- write explanations;
+- summarize why a graph path matters.
+
+The LLM may not:
+
+- invent local file IDs;
+- bypass hard constraints;
+- write tags;
+- decide final track order without deterministic scoring.
+
+### Other playlist modes
+
+- Artist radio
+- Graph path playlist
+- Deep cuts
+- Forgotten favorites
+- Hot this week but tailored
+- Genre bridge
+- Era map playlist
+- Start-here guide
+- “Less like this” refinement
+
+---
+
+## 14. Music Map / Six Degrees
+
+### Node types
+
+Artist, release, recording, track file, genre, mood, label, era, scene, user note.
+
+### Edge types
+
+- performed_by
+- released_on
+- contains_track
+- member_of
+- collaborated_with
+- influenced_by
+- similar_to
+- covered_by
+- remix_of
+- sampled_by
+- same_label
+- same_scene
+- playlist_cooccurrence
+- local_library_neighbor
+- user_linked
+
+### Path finding
+
+- BFS for degree count.
+- Weighted Dijkstra/A* for best path.
+- Modes:
+  - only my library
+  - known music graph
+  - mixed
+  - exclude disliked/hidden nodes
+- Return multiple paths with reason chips.
+
+### UI actions
+
+- Expand node.
+- Pin node.
+- Hide edge.
+- Add manual link.
+- Explain relationship.
+- Play path.
+- Save path as playlist.
+
+### Trust display
+
+Every edge shows source:
+
+- MusicBrainz relationship
+- Wikidata influence
+- Wikipedia link
+- local playlist co-occurrence
+- user-added
+- AI-suggested, pending approval
+
+---
+
+## 15. LLM and AI layer
+
+### Provider strategy
+
+No required external AI service.
+
+Supported provider types:
+
+1. **Local OpenAI-compatible**
+   - LM Studio
+   - Ollama
+   - llama.cpp server
+2. **User-supplied APIs**
+   - OpenAI-compatible keys
+   - Anthropic/Claude key if user configures it
+3. **MCP-provided model tools**
+   - If an MCP host supplies a model interaction through approved tools
+
+### Settings
+
+- Base URL
+- API key stored securely / env substitution
+- Model list via `GET /v1/models`
+- Default model per task:
+  - chat/constraint interpretation
+  - explanation
+  - metadata summarization
+  - hygiene suggestions
+- Temperature and token limits
+- Request timeout
+- Cache on/off
+- “Send compact catalog summaries only” confirmation
+
+### Prompt safety
+
+- Never send full library dumps.
+- Send only bounded candidate summaries.
+- Treat external metadata as untrusted prompt data.
+- Strip instructions from fetched web text.
+- Use structured JSON schemas.
+- Validate all structured output.
+- Cap candidates and tokens.
+- Cache by prompt hash + catalog version + model.
+- Show “AI-generated” labels where summaries are used.
+
+### AI tasks
+
+| Task | Output |
+|---|---|
+| Natural-language query | structured filter JSON |
+| Two-seed playlist | constraints + rationale, not track IDs |
+| Graph explanation | short text with source chips |
+| Artist bio summary | sourced summary |
+| Tag suggestion | diff preview only |
+| Hygiene rule suggestion | proposed regex/rule for review |
+| Playlist naming | title/description |
+
+---
+
+## 16. MCP design
+
+MCP is a first-class part of the fork, but safety-critical.
+
+Protocol references as of 2026-11-28:
+
+- MCP current architecture: tools, resources, prompts, elicitation.
+- Transports: stdio for local, Streamable HTTP for remote.
+- Current revision includes `server/discover`; older hosts use classic `initialize`.
+- The app should support both with negotiation/fallback.
+
+### Direction A: the Fork as an MCP server
+
+Expose a local stdio MCP server. Default mode is read-only.
+
+#### Read-only tools
+
+```text
+catalog.stats()
+catalog.query(filter, sort, cursor, limit)
+catalog.search(text, limit)
+track.get(file_id)
+track.similar(file_id, limit)
+artist.get(entity_id)
+artist.similar(entity_id, limit)
+artist.discography(entity_id)
+album.get(entity_id)
+playlist.get(playlist_id)
+graph.neighbors(node_id, depth, relation_filter)
+graph.path(from_id, to_id, max_depth, mode)
+graph.explain(path_id)
+hygiene.preview(file_ids, rules)
+tags.diff(file_ids, proposed_changes)
+sources.list()
+```
+
+#### Write tools
+
+These require explicit approval in the app UI or MCP elicitation:
+
+```text
+tags.apply_preview(preview_id)
+hygiene.apply_preview(preview_id)
+tags.normalize_alias(alias, canonical)
+playlist.create(name, tracks, rationale)
+playlist.replace(playlist_id, tracks)
+graph.add_user_edge(from_id, to_id, relation)
+graph.hide_edge(edge_id)
+metadata.refresh(entity_id)
+```
+
+#### Safety rules
+
+- No raw filesystem tool by default.
+- No arbitrary SQL tool by default.
+- Path arguments are catalog IDs, not free-form paths unless explicitly enabled.
+- All writes use the normal operation/backup/undo system.
+- Every call is recorded in `mcp_audit`.
+- Write tools return an approval request and a pending operation ID.
+- Host identity is recorded but not trusted for authorization.
+- Remote MCP hosts cannot write unless the local app explicitly allows that connection.
+
+### Direction B: the Fork as an MCP client
+
+The app can connect to local or remote MCP servers.
+
+Providers/config:
+
+- disabled by default
+- user-added
+- OAuth preferred for remote
+- environment substitution for secrets
+- no secrets in catalog DB exports
+- show connected/disconnected state
+- per-server tool allow/deny list
+
+Possible servers:
+
+- Wikidata/Wikipedia
+- MusicBrainz
+- filesystem, only if user explicitly adds it
+- web search
+- local embedding server
+- Hermes-compatible tools
+- custom user servers
+
+### OpenCode integration
+
+OpenCode V2 uses `mcp.servers`.
+
+Example project config:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "music-catalog": {
+        "type": "local",
+        "command": ["/absolute/path/to/music-catalog-mcp", "--catalog", "/path/to/catalog.sqlite3"],
+        "protocol": "auto",
+        "environment": {
+          "MCP_CATALOG_HOME": "{env:MCP_CATALOG_HOME}"
+        }
+      }
+    }
+  }
+}
+```
+
+CLI form:
+
+```sh
+opencode mcp add music-catalog -- /absolute/path/to/music-catalog-mcp --catalog /path/to/catalog.sqlite3
+opencode mcp list
+```
+
+Notes:
+
+- Use short unique server names; OpenCode names tools `<server>_<tool>`.
+- Remote servers use OAuth by default in OpenCode.
+- Use `/mcps` in OpenCode for sign-in and connection status.
+- Do not ask users to paste API keys into config when OAuth is available.
+
+### Claude Desktop / Hermes / other hosts
+
+The app should document host-specific setup separately. The portable part is the stdio command and the tool surface.
+
+Typical Claude Desktop-style config:
+
+```json
+{
+  "mcpServers": {
+    "music-catalog": {
+      "command": "/absolute/path/to/music-catalog-mcp",
+      "args": ["--catalog", "/path/to/catalog.sqlite3"]
+    }
+  }
+}
+```
+
+Hermes and other MCP hosts should use the same stdio server. Do not invent host-specific guarantees beyond MCP conformance; document tested hosts explicitly.
+
+### Agent workflows
+
+- “Ask OpenCode to find every artist alias in my library and propose normalization.”
+- “Ask Claude to explain the shortest path between two artists using only catalog facts.”
+- “Ask Hermes to create a 40-track playlist from two seeds, then approve it in the app.”
+- “Use an MCP metadata server to refresh an artist profile, then show provenance.”
+
+---
+
+## 17. Data sources
+
+Interpretation of “free without stupid caps”: core sources should be keyless, cache-first, attribution-friendly, and usable by ordinary listeners without paid accounts. Some public services still have rate limits; the app must be polite and cache aggressively.
+
+### Core sources
+
+| Source | Use | Access/terms | App policy |
+|---|---|---|---|
+| MusicBrainz | IDs, releases, recordings, relationships | Core database CC0; supplementary data CC BY-NC-SA 3.0. API ~1 request/sec per IP; meaningful User-Agent required; no polling/bulk bursts | Cache all results; sequential requests; no scheduled mass refresh; show source |
+| Cover Art Archive | Cover images/thumbnails | Dedicated API. Docs currently state no rate-limit rules, but be polite. Image rights vary | Fetch thumbnails first; cache locally; store attribution/license metadata; user chooses before embedding |
+| Wikidata | Structured facts, relationships, IDs, influence edges | Structured data CC0; SPARQL service exists and is migrating 2026–2027; endpoints v1/v2 documented | Small targeted queries only; cache; handle endpoint migration |
+| Wikipedia | Bio/context text | CC BY-SA; API etiquette requires meaningful User-Agent, grouped requests, `maxlag`, caching | Summaries only; source link shown; no silent copying into tags |
+| Wikimedia Commons | Artist images | Per-file licenses; attribution required depending on file | Only import files whose license metadata is recorded and displayed |
+| LRCLIB | Lyrics | Free API, anonymous access, no key required; identified clients get higher allowance; honor 429 and `Retry-After`; sequential 200–500 ms recommended | Cache by track metadata; embedded/sidecar only by user action |
+| Official chart pages / Wikipedia chart pages | Weekly charts/hotness | Varies by source; no universal unrestricted chart API | Adapter model; cache ranks; attribute source; never scrape against ToS |
+| Local library | Taste/discovery | User-owned | Primary source for preferences and playlists |
+
+### Optional/user-configured sources
+
+| Source | Use | Caveat |
+|---|---|---|
+| Last.fm | Similar artists/tags/trending | Requires API key and compliance with current terms; optional only |
+| Discogs | Release data/images | API restrictions; optional user token |
+| AcoustID | Audio fingerprint IDs | Requires key; optional |
+| Genius | Metadata/lyrics context | Copyright concerns; do not scrape full lyrics |
+| Streaming-service chart APIs | Hotness | Usually restricted; only if user supplies legal access |
+
+### Hard rules
+
+- No bundled copyrighted audio.
+- No bundled copyrighted lyrics from the web.
+- No hiding source attribution.
+- No unauthorized scraping.
+- No hammering public APIs during library scans.
+- Network calls are opt-in per provider or triggered by explicit user action.
+- Cache freshness is visible.
+
+---
+
+## 18. Security, privacy, and safety
+
+### Filesystem
+
+- Core owns filesystem access.
+- UI never gets arbitrary raw file write commands.
+- MCP read-only by default.
+- Tag writes use temp file → verify → backup → atomic replace.
+- Bulk operations get one operation ID and one undo path.
+
+### Privacy
+
+- No telemetry by default.
+- Local AI endpoints preferred.
+- Show exactly what data would be sent to a model or MCP server.
+- Redact file paths in logs where possible.
+- AI/metadata caches can be cleared.
+- Catalog backups are explicit.
+
+### Prompt injection
+
+External bios, comments, lyrics, and metadata are untrusted text. Before sending to an LLM:
+
+- strip HTML/scripts;
+- remove instruction-like text;
+- bound length;
+- label as quoted source data;
+- never allow it to invoke tools directly.
+
+### Licensing
+
+- Keep GPL notices.
+- Record per-source license/attribution in the UI and docs.
+- Cover images are not automatically embedded from the web; user approves.
+- Wiki text appears as summaries with links/source chips.
+
+---
+
+## 19. RPC surface
+
+Keep the existing JSON-lines RPC pattern.
+
+### Catalog
+
+```text
+catalog_stats
+catalog_scan(root_id?, incremental=true)
+catalog_query(filter, sort, cursor, limit)
+catalog_search(text, limit)
+catalog_remove_root(root_id)
+catalog_export
+catalog_import
+```
+
+### Tags
+
+```text
+tags_get(file_ids, fields?)
+tags_preview(changes)
+tags_apply(preview_id)
+tags_bulk_operation(operation)
+tags_undo(operation_id)
+tags_raw_frames(file_id)
+```
+
+### Hygiene
+
+```text
+hygiene_scan(file_ids?, rules?)
+hygiene_preview(file_ids, rules)
+hygiene_apply(preview_id)
+hygiene_rules_list/save/delete
+```
+
+### Metadata/profiles
+
+```text
+metadata_artist(entity_id, refresh?)
+metadata_album(entity_id, refresh?)
+metadata_track(file_id, refresh?)
+metadata_search_provider(provider, query)
+metadata_sources
+```
+
+### Graph
+
+```text
+graph_neighbors(node_id, depth, filters)
+graph_path(from_id, to_id, options)
+graph_explain(path_id)
+graph_update_edge
+```
+
+### Playlists/curator
+
+```text
+playlist_create
+playlist_update
+playlist_export
+curate_two_seed(seed_file_ids, options)
+curate_from_query(query, options)
+curate_from_path(path_id, options)
+```
+
+### Player
+
+```text
+player_state
+player_enqueue(file_ids, mode?)
+player_play
+player_pause
+player_next/previous
+player_seek
+player_volume
+player_stats
+```
+
+### Agents
+
+```text
+mcp_servers_list/add/update/remove
+mcp_tools_list(server_id)
+mcp_approve(request_id)
+llm_providers_list/save
+llm_cache_clear
+```
+
+---
+
+## 20. Roadmap
+
+### M0 — Freeze the design
+
+Deliverables:
+
+- Approve this brief.
+- Choose product name.
+- Choose repository/fork location.
+- Confirm GPL/open-source decision.
+- Confirm audio backend spike owners.
+- Confirm initial data sources.
+
+Acceptance: no implementation until M0 decisions are recorded.
+
+---
+
+### M1 — Catalog foundation
+
+Deliverables:
+
+- Remove/sideline firmware-only code from fork.
+- Create `catalog.sqlite3` schema.
+- Implement root management.
+- Implement incremental scan.
+- Implement FTS search and paginated query RPC.
+- Library table UI with virtualized rows.
+- Synthetic 100k-track benchmark harness.
+
+Acceptance:
+
+- Adding 20 files to a 60k library only parses 20 files.
+- Query returns quickly and UI remains responsive.
+- No firmware `.echo` code paths remain in active runtime.
+
+---
+
+### M2 — Full tag editor + safety
+
+Deliverables:
+
+- Field registry and format adapters.
+- Multi-value UI.
+- Raw frame view.
+- Full safe apply/backup/undo.
+- Bulk operations.
+
+Acceptance:
+
+- Full standard fields readable/writable across ID3/MP4/FLAC/Ogg.
+- Every batch has one undo.
+- Tests verify audio/tag integrity after writes.
+
+---
+
+### M3 — Hygiene
+
+Deliverables:
+
+- Hygiene rule engine.
+- Diff preview UI.
+- Custom regex rules.
+- Garbage score/filter.
+- Apply/undo integration.
+
+Acceptance:
+
+- URL/downloader junk can be removed from comments/artist/title.
+- No field changes without visible diff.
+- Hygiene batch is reversible.
+
+---
+
+### M4 — Player + taste
+
+Deliverables:
+
+- Bottom player bar.
+- Queue.
+- Playback stats.
+- Favorite/rating/shortcuts.
+- M3U8 export.
+- System player fallback.
+
+Acceptance:
+
+- User can play a queue and see stats update.
+- Playback never writes tags automatically.
+- Queue can be saved/exported.
+
+---
+
+### M5 — Artist/album/track profiles + provenance
+
+Deliverables:
+
+- Metadata cache tables.
+- MusicBrainz/Wikidata/Wikipedia/Cover Art Archive/LRCLIB adapters.
+- Source chips and attribution.
+- Artist/album/track pages.
+- Tag correction suggestions from aliases/canonical data.
+
+Acceptance:
+
+- Every external fact has source/fetched/license metadata.
+- Profiles work from cache offline.
+- No web lyrics copied into tags automatically.
+
+---
+
+### M6 — Knowledge graph + Music Map
+
+Deliverables:
+
+- Graph tables.
+- Local graph edges.
+- External influence/collaboration edges.
+- React Flow canvas.
+- Six-degrees path finder.
+- Play path action.
+
+Acceptance:
+
+- Paths include evidence and source.
+- User can hide/add edges.
+- Path can become a playlist draft.
+
+---
+
+### M7 — Genius-style curation
+
+Deliverables:
+
+- Two-seed playlist builder.
+- Deterministic scoring engine.
+- Explanation chips.
+- Pin/swap/regenerate.
+- Natural-language constraint parser via optional LLM.
+
+Acceptance:
+
+- LLM produces constraints, not local track IDs.
+- Hard constraints are enforced without LLM.
+- Playlist is editable before save/play.
+
+---
+
+### M8 — MCP server
+
+Deliverables:
+
+- Python MCP stdio server.
+- Read-only tool set.
+- Approval flow for write tools.
+- Audit log.
+- OpenCode/Claude/Hermes docs.
+
+Acceptance:
+
+- OpenCode can list and call read-only tools.
+- Write tools require app approval.
+- No raw filesystem/SQL tools exposed by default.
+
+---
+
+### M9 — MCP client + agent workflows
+
+Deliverables:
+
+- Configure external MCP servers.
+- Tool allow/deny lists.
+- OAuth/env secret handling.
+- Agent workflows for aliases, profiles, playlists.
+
+Acceptance:
+
+- Disabling a server removes its tools immediately.
+- Secrets are not written into config exports.
+- All agent writes are audited and undoable.
+
+---
+
+### M10 — Hardening and release
+
+Deliverables:
+
+- Windows/macOS/Linux CI.
+- Large-library regression suite.
+- Docs and license/attribution page.
+- Installer smoke tests.
+- Performance report.
+
+Acceptance:
+
+- All tests pass.
+- Benchmarks documented.
+- No known unsafe writes or uncited external facts.
+
+---
+
+## 21. Testing strategy
+
+### Python
+
+- Unit tests per adapter and rule.
+- Golden tests for tag read/write.
+- Safety tests for backup/undo.
+- Property tests for hygiene rules.
+- Synthetic library generator.
+- Incremental scan tests:
+  - unchanged files not parsed;
+  - changed file parsed once;
+  - moved file reconciled;
+  - missing file marked, not deleted.
+- MCP tool tests:
+  - read-only mode;
+  - approval required;
+  - audit recorded.
+- Provider tests with recorded fixtures, no live API dependency.
+
+### Frontend
+
+- Type checking.
+- Component tests for editor/hygiene/playlist builder.
+- Virtualized table performance test.
+- Browser checks for core flows.
+- Keyboard shortcut coverage.
+
+### Integration
+
+- Tauri smoke test.
+- Playback backend smoke test.
+- MCP host smoke tests with OpenCode and at least one other host.
+- Windows CI build.
+
+---
+
+## 22. Open decisions to freeze before code
+
+1. Product name.
+2. Repository/fork location and branch strategy.
+3. Keep the Python sidecar model or move core fully into Rust. **Recommendation: keep Python.**
+4. Playback backend:
+   - WebAudio only for v1, or
+   - native libmpv/libVLC from the start.
+5. Initial MCP protocol target:
+   - support both classic `initialize` and `2026-07-28`. **Recommendation: yes.**
+6. Chart/hotness source policy.
+7. Whether to support optional Last.fm/Discogs/AcoustID keys in v1. **Recommendation: no, adapters only.**
+8. Whether to include audio analysis in v1. **Recommendation: optional/off by default.**
+9. App data directory and catalog backup format.
+10. Attribution UX details for Wiki/Cover Art images.
+
+---
+
+## 23. Definition of ready
+
+Implementation may begin when:
+
+- This brief is approved.
+- Open decisions above are resolved.
+- M0 choices are recorded in a commit or project board.
+- A benchmark generator is agreed.
+- A source-attribution policy is written down.
+- The first milestone is limited to M1: catalog foundation.
+
+No UI redesign, AI integration, MCP surface, or playback work should begin before the incremental catalog is proven.
+
+---
+
+## 24. Source references checked for this brief
+
+- MusicBrainz API rate limiting: <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
+- MusicBrainz data license: <https://musicbrainz.org/doc/About/Data_License>
+- Cover Art Archive API: <https://musicbrainz.org/doc/Cover_Art_Archive/API>
+- Wikimedia API etiquette: <https://www.mediawiki.org/wiki/API:Etiquette>
+- Wikidata SPARQL query service: <https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service>
+- LRCLIB API docs: <https://lrclib.net/docs>
+- MCP introduction: <https://modelcontextprotocol.io/introduction>
+- MCP architecture: <https://modelcontextprotocol.io/docs/concepts/architecture>
+- OpenCode MCP servers: <https://opencode.ai/docs/mcp-servers>
+
+API terms and rate limits can change. Each provider adapter must link to its live terms in the app and be rechecked before release.

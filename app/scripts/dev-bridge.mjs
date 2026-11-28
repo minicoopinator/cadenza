@@ -12,7 +12,7 @@ const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : 
 const wss = new WebSocketServer({ host: "127.0.0.1", port });
 
 wss.on("connection", (socket) => {
-  const child = spawn(python, ["-m", "neopod_companion", "serve"], {
+  const child = spawn(python, ["-m", "cadenza", "serve"], {
     cwd: root,
     env: { ...process.env, PYTHONPATH: root },
     stdio: ["pipe", "pipe", "inherit"],

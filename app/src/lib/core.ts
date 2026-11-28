@@ -1,7 +1,10 @@
 // One typed door to the Python core. Inside Tauri it goes through the Rust bridge
 // (invoke + events); in a plain browser (dev/testing) through scripts/dev-bridge.mjs.
 import type {
-  BlockDevice, BrowseDirsResult, BuildReport, BuildPreview, CardInfo, CleanupScan, CoverCurrentInfo, CoverPreview, DetectedCard, EditResult, LibraryData, LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, OperationDetail, TagRow,
+  BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview, CoverResizeOptions,
+  CoverSource, EditResult, HygieneScan, ImageGenerateOptions, ImageModelResult, LibraryData,
+  LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState,
+  OperationDetail, Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -94,7 +97,7 @@ function socketTransport(): Transport {
       ws.onmessage = ({ data }) => {
         let message: RpcMessage;
         try { message = JSON.parse(String(data)) as RpcMessage; }
-        catch { return; } // a malformed line must not strand pending promises
+        catch { return; }
         if (message.event === "ready") listeners.forEach((l) => l(true));
         if (message.event === "progress" && message.id !== undefined && message.line !== undefined) {
           progress.get(message.id)?.(message.line);
@@ -137,83 +140,62 @@ const transport = isTauri ? tauriTransport() : socketTransport();
 const call = <T,>(method: string, params: object = {}, onProgress?: Progress, onRequest?: RequestId) =>
   transport.call(method, params, onProgress, onRequest) as Promise<T>;
 
-export interface CoverSource { image_path?: string; image_b64?: string; path?: string; track?: string }
-export interface CoverResizeOptions { max_side?: number; square_crop?: boolean; resize_current?: boolean }
-
-export interface BuildOptions {
-  path: string;
-  library: boolean;
-  covers: boolean;
-  fingerprint: boolean;
-  dry_run: boolean;
-  use_cache: boolean;
-  rebuild_cache?: boolean;
-  allow_folder: boolean;
-  firmware_version?: string;
-  scope?: 0 | 1;
-}
-
-export interface PlaylistArtInfo { image: string | null; key: string }
-export interface ImageModelResult { models: string[] }
-export interface ImageGenerateOptions {
-  base_url: string;
-  api_key?: string;
-  model: string;
-  prompt: string;
-  size?: string;
-}
-
 export const core = {
   onStatus: transport.onStatus,
-  ping: () => call<{ version: string }>("ping"),
-  listCards: () => call<DetectedCard[]>("list_cards"),
-  inspectCard: (path: string) => call<CardInfo>("inspect_card", { path }),
+  ping: () => call<{ version: string; protocol: number; database: string }>("ping"),
   browseDirs: (path?: string) => call<BrowseDirsResult>("browse_dirs", path ? { path } : {}),
-  listBlockDevices: () => call<BlockDevice[]>("list_block_devices"),
-  unmountCard: (device: string) => call<{ device: string; unmounted: boolean }>("unmount_card", { device }),
-  checkFingerprint: (path: string, scope: 0 | 1 = 0, firmwareVersion?: string) =>
-    call<{ matches: boolean; has_stored: boolean }>("check_fingerprint", {
-      path, scope, ...(firmwareVersion ? { firmware_version: firmwareVersion } : {}),
-    }),
-  build: (options: BuildOptions, onProgress: Progress, onRequest?: RequestId) =>
-    call<BuildReport>("build", options, onProgress, onRequest),
-  buildPreview: (options: Omit<BuildOptions, "dry_run" | "rebuild_cache">) =>
-    call<BuildPreview>("build_preview", options),
-  cacheClear: () => call<{ removed: number; directory: string }>("cache_clear"),
   cancel: (id: number) => call<{ cancelled: boolean }>("cancel", { id }),
+
+  rootAdd: (path: string, label?: string) =>
+    call<Root>("catalog_root_add", { path, label }),
+  rootList: () => call<{ roots: Root[] }>("catalog_root_list"),
+  rootRemove: (root_id: number) => call<{ removed: number }>("catalog_root_remove", { root_id }),
+  rootSetEnabled: (root_id: number, enabled: boolean) =>
+    call<Root>("catalog_root_set_enabled", { root_id, enabled }),
+  scan: (params: { root_id?: number } = {}, onProgress?: Progress, onRequest?: RequestId) =>
+    call<ScanReport>("catalog_scan", params, onProgress, onRequest),
+  query: (params: Record<string, unknown>) => call<CatalogPage>("catalog_query", params),
+  stats: () => call<CatalogStats>("catalog_stats"),
+  trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean }) =>
+    call<Record<string, unknown>>("track_feedback", { path, ...signals }),
+
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>
     call<{ file: string; count: number }>("save_playlist", { path, name, tracks, folder, overwrite }),
-  playlistArtGet: (path: string, name: string) =>
-    call<PlaylistArtInfo>("playlist_art_get", { path, name }),
-  playlistArtSet: (path: string, name: string, image_b64: string) =>
-    call<{ name: string; key: string; bytes: number }>("playlist_art_set", { path, name, image_b64 }),
-  playlistArtClear: (path: string, name: string) =>
-    call<{ removed: boolean }>("playlist_art_clear", { path, name }),
-  imageModels: (base_url: string, api_key?: string) =>
-    call<ImageModelResult>("image_models", { base_url, ...(api_key ? { api_key } : {}) }),
-  imageGenerate: (options: ImageGenerateOptions) =>
-    call<{ image: string }>("image_generate", options),
+
   tags: (path: string) => call<TagRow[]>("tags", { path }),
   applyEdits: (
     path: string, changes: Record<string, Record<string, string>>,
     cover: CoverSource | null, embed: boolean, folder: boolean, options: CoverResizeOptions = {},
   ) => call<EditResult>("apply_edits", { path, changes, embed, folder, ...(cover ?? {}), ...options }),
+  bulkResizeCovers: (path: string, tracks: string[], max_side = 128) =>
+    call<EditResult>("bulk_resize_covers", { path, tracks, max_side }),
   undo: (operation?: string) => call<{ restored: number }>("undo", operation ? { operation } : {}),
   operationHistory: () => call<OperationDetail[]>("operation_history"),
+
   lyricsScan: (path: string) => call<Record<string, LyricsState>>("lyrics_scan", { path }),
   lyricsRead: (path: string, track: string) => call<LyricsInfo>("lyrics_read", { path, track }),
   lyricsFetch: (path: string, track: string) => call<LrclibResult>("lyrics_fetch", { path, track }),
   lyricsApply: (path: string, changes: Record<string, string>, mode: LyricsMode) =>
     call<{ operation: string; changed: string[]; skipped: Record<string, string> }>("lyrics_apply", { path, changes, mode }),
   lyricsImportAlbum: (path: string, tracks: LyricsImportTrack[], mode: LyricsMode,
-    onProgress?: Progress, onRequest?: RequestId) =>
-    call<LyricsImportReport>("lyrics_import_album", { path, tracks, mode }, onProgress, onRequest),
-  cleanupScan: (path: string, categories?: string[]) => call<CleanupScan>("cleanup_scan", { path, categories }),
-  cleanupRemove: (path: string, paths: string[]) =>
-    call<{ operation: string; removed: string[]; skipped: Record<string, string>; freed: number }>("cleanup_remove", { path, paths }),
+    options: { onlyMissing?: boolean; onProgress?: Progress; onRequest?: RequestId } = {}) =>
+    call<LyricsImportReport>("lyrics_import_album",
+      { path, tracks, mode, only_missing: options.onlyMissing ?? false },
+      options.onProgress, options.onRequest),
+
+  hygieneScan: (path: string, categories?: string[]) =>
+    call<HygieneScan>("hygiene_scan", { path, categories }),
+  hygieneRemove: (path: string, paths: string[], onProgress?: Progress, onRequest?: RequestId) =>
+    call<{ operation: string; removed: string[]; skipped: Record<string, string>; freed: number }>(
+      "hygiene_remove", { path, paths }, onProgress, onRequest),
+
   coverCurrent: (path: string, track: string) => call<CoverCurrentInfo>("cover_current", { path, track }),
   coversGrid: (path: string, tracks: string[]) => call<Record<string, string | null>>("covers_grid", { path, tracks }),
   coverPreview: (source: CoverSource, options: CoverResizeOptions = {}) =>
     call<CoverPreview>("cover_preview", { ...source, ...options }),
+
+  imageModels: (base_url: string, api_key?: string) =>
+    call<ImageModelResult>("image_models", { base_url, ...(api_key ? { api_key } : {}) }),
+  imageGenerate: (options: ImageGenerateOptions) => call<{ image: string }>("image_generate", options),
 };

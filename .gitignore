@@ -16,3 +16,6 @@ app/src-tauri/target/
 Thumbs.db
 *.log
 *.tmp
+
+# Local sidecar binaries
+app/src-tauri/binaries/cadenza-core-*

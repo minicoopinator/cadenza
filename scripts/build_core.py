@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Freeze the Python core into the Tauri sidecar for the host platform.
 
-Tauri expects ``binaries/neopod-core-<rustc host target>`` and adds ``.exe`` on
+Tauri expects ``binaries/cadenza-core-<rustc host target>`` and adds ``.exe`` on
 Windows. PyInstaller builds for the Python interpreter that runs this script, so
 a native Windows sidecar has to be built on Windows.
 """
@@ -18,8 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN_DIR = ROOT / "app" / "src-tauri" / "binaries"
-NAME = "neopod-core"
-VENDOR = ROOT / "neopod_companion" / "vendor"
+NAME = "cadenza-core"
 
 
 def target_triple():
@@ -66,7 +65,7 @@ def main():
     source_name = f"{NAME}{suffix}"
     destination = BIN_DIR / f"{NAME}-{target}{suffix}"
 
-    with tempfile.TemporaryDirectory(prefix="neopod-core-") as raw_work:
+    with tempfile.TemporaryDirectory(prefix="cadenza-core-") as raw_work:
         work = Path(raw_work)
         dist = work / "dist"
         command = [
@@ -74,12 +73,6 @@ def main():
             "--noconfirm", "--clean", "--onefile",
             "--name", NAME,
             "--paths", str(ROOT),
-            "--paths", str(VENDOR),
-            "--add-data", f"{VENDOR}{os.pathsep}neopod_companion/vendor",
-            "--hidden-import", "cover_export",
-            "--hidden-import", "echo_sync",
-            "--hidden-import", "library_index",
-            "--hidden-import", "tag_skim",
             "--distpath", str(dist),
             "--workpath", str(work / "build"),
             "--specpath", str(work),

@@ -1,93 +1,111 @@
-export interface CardInfo {
-  root: string;
-  file_system: string;
-  supported: boolean;
-  caveat: string;
-  has_echo: boolean;
-  free_bytes: number;
-  total_bytes?: number;
-  used_bytes?: number;
-  tracks?: number | null;
-  albums?: number | null;
-  files: Record<string, number | null>;
-  read_only?: boolean;
-}
-
-export interface DetectedCard {
+export interface Root {
+  id: number;
   path: string;
-  file_system: string;
-  supported: boolean;
-  used_by_player: boolean;
-}
-
-export interface BuildPreview {
-  ready: boolean;
-  blockers: string[];
-  warnings: string[];
-  changes: { added: string[]; removed: string[]; changed: string[] };
-  estimated: Record<string, number>;
-  estimated_total: number;
-  free_bytes: number;
+  label: string;
+  enabled: number;
+  last_scan_ns: number | null;
+  parser_version: string;
   tracks: number;
   albums: number;
-  chapters: number;
-  wrote: string[];
-  previous_build: boolean;
 }
 
-export interface BuildReport {
+export interface CatalogStats {
+  files: number;
   tracks: number;
-  albums: number;
+  missing: number;
   artists: number;
-  playlists: number;
-  covers: number;
-  chapters: number;
-  albums_without_art: string[];
-  unreadable_tags: string[];
-  playlist_problems: Record<string, number>;
-  fingerprint_recorded: boolean;
-  wrote: Record<string, number>;
+  albums: number;
+  roots: number;
+  duration_ms: number;
+  parser_version: string;
+  fts: boolean;
+  database: string;
+}
+
+export interface ScanReport {
+  roots: Array<{
+    root_id: number;
+    parsed: number;
+    reused: number;
+    added: number;
+    changed: number;
+    missing: number;
+    unreadable: number;
+    seconds: number;
+  }>;
+  parsed: number;
+  reused: number;
+  added: number;
+  changed: number;
+  missing: number;
+  unreadable: number;
   seconds: number;
-  cache: { tracks_reused?: number; tracks_read?: number; covers_reused?: number; covers_rendered?: number };
 }
 
 export interface Track {
+  file_id: number;
+  root_id: number;
+  path: string;
+  relative: string;
+  root_path: string;
+  size: number;
+  mtime_ns: number;
+  title: string;
+  artist: string;
+  album_artist: string;
+  album: string;
+  genre: string;
+  date: string;
+  year: number | null;
+  track_no: number | null;
+  track_total: number | null;
+  disc_no: number | null;
+  disc_total: number | null;
+  duration_ms: number | null;
+  bitrate: number | null;
+  sample_rate: number | null;
+  channels: number | null;
+  codec: string;
+  rating: number | null;
+  favorite: number;
+  liked: number | null;
+  play_count: number;
+  skip_count: number;
+  last_played_ns: number | null;
+  has_cover: number;
+  has_lyrics: number;
+  disease_flags: string;
+}
+
+/** Everything the bottom player needs; playlists can supply minimal rows. */
+export interface PlayableTrack {
   path: string;
   title: string;
   artist: string;
   album: string;
-  album_artist: string;
-  genre: string;
-  year: number;
-  disc: number;
-  number: number;
-  duration_ms: number;
-  narrator?: string;
-  series?: string;
-  series_part?: number;
-  volume?: number;
+  duration_ms?: number | null;
+  liked?: number | null;
+  has_cover?: number;
 }
 
-export interface PlaylistFile {
-  relative: string;
-  name: string;
-  tracks: string[];
-  missing: string[];
+export interface CatalogPage {
+  items: Track[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
 }
 
-export interface LibraryData {
-  tracks: Track[];
-  unreadable: string[];
-  playlists: PlaylistFile[];
+export interface BrowseDirsResult {
+  current: string;
+  parent: string | null;
+  roots: { name: string; path: string }[];
+  dirs: { name: string; path: string }[];
 }
-
-export const TAG_FIELDS = ["title", "artist", "albumartist", "album", "genre", "date", "discnumber", "tracknumber", "narrator", "series", "series_part", "volume"] as const;
-export type TagField = (typeof TAG_FIELDS)[number];
-export type Tags = Record<TagField, string>;
 
 export interface TagRow {
   path: string;
-  tags: Tags;
+  tags: Record<string, string>;
 }
 
 export interface EditResult {
@@ -97,33 +115,40 @@ export interface EditResult {
   covers_written: string[];
 }
 
-export interface CoverPreview {
-  device: string;
-  image: string;
-  size: number;
-  prepared_width?: number | null;
-  prepared_height?: number | null;
-  prepared_bytes?: number;
-}
-
-export interface CoverImageInfo {
-  width: number | null;
-  height: number | null;
-  bytes: number;
-}
-
-export interface FolderCoverInfo extends CoverImageInfo {
-  filename: string;
-  is_cover_jpg: boolean;
+export interface OperationDetail {
+  id: string;
+  root: string;
+  files: number;
+  covers: number;
+  created: number;
 }
 
 export interface CoverCurrentInfo {
   image: string | null;
-  source: "embedded" | "folder" | null;
-  active: CoverImageInfo | null;
-  embedded: CoverImageInfo | null;
-  folder: FolderCoverInfo | null;
+  source: string | null;
+  active: { width: number | null; height: number | null; bytes: number } | null;
+  embedded: { width: number | null; height: number | null; bytes: number } | null;
+  folder: { filename: string; bytes: number; width: number | null; height: number | null } | null;
   has_cover_jpg: boolean;
+}
+
+export interface CoverPreview {
+  image: string;
+  device: string;
+  size: number;
+  prepared_width: number | null;
+  prepared_height: number | null;
+  prepared_bytes: number;
+}
+
+export type LyricsState = "none" | "embedded" | "lrc" | "both";
+export type LyricsMode = "embed" | "lrc" | "both";
+
+export interface LyricsInfo {
+  embedded: string;
+  sidecar: string;
+  has_sidecar: boolean;
+  synced: boolean;
 }
 
 export interface LrclibResult {
@@ -148,6 +173,7 @@ export interface LyricsImportReport {
   found: number;
   applied: number;
   instrumental: number;
+  already_present: number;
   missing: string[];
   failed: Record<string, string>;
   operation: string | null;
@@ -155,40 +181,59 @@ export interface LyricsImportReport {
   skipped: Record<string, string>;
 }
 
-export interface DirEntry {
-  name: string;
+export interface HygieneItem {
   path: string;
-}
-
-export interface BrowseDirsResult {
-  current: string;
-  parent: string | null;
-  roots: DirEntry[];
-  dirs: DirEntry[];
-}
-
-export interface BlockDevice {
-  name: string;
-  path: string;
-  mountpoint: string | null;
-  fstype: string;
+  kind: "file" | "dir";
+  category: string;
   size: number;
-  label: string;
+}
+
+export interface HygieneScan {
+  items: HygieneItem[];
+}
+
+export interface PlaylistSummary {
+  relative: string;
+  name: string;
+  tracks: string[];
+  missing: string[];
+}
+
+export interface LibraryData {
+  tracks: Array<{
+    path: string; title: string; artist: string; album: string;
+    album_artist: string; genre: string; year: number | null;
+    disc: number | null; number: number | null; duration_ms: number | null;
+  }>;
+  unreadable: string[];
+  playlists: PlaylistSummary[];
+}
+
+export interface ImageModelResult { models: string[] }
+export interface ImageGenerateOptions {
+  base_url: string;
+  api_key?: string;
   model: string;
-  tran: string;
+  prompt: string;
+  size?: string;
 }
 
-export interface OperationDetail {
-  id: string;
-  root: string;
-  files: number;
-  covers: number;
-  created: number;
-  dirs: number;
-}
+export interface CoverSource { image_path?: string; image_b64?: string; path?: string; track?: string }
+export interface CoverResizeOptions { max_side?: number; square_crop?: boolean; resize_current?: boolean }
 
-export type LyricsState = "none" | "embedded" | "lrc" | "both";
-export type LyricsMode = "embed" | "lrc" | "both";
-export interface LyricsInfo { embedded: string; sidecar: string; has_sidecar: boolean; synced: boolean }
-export interface CleanupItem { path: string; kind: "file" | "dir"; category: string; size: number }
-export interface CleanupScan { categories: Record<string, string>; items: CleanupItem[] }
+export const TAG_FIELDS = [
+  "title", "artist", "albumartist", "album", "genre", "date", "discnumber", "tracknumber",
+  "narrator", "series", "series_part", "volume",
+] as const;
+export type TagField = (typeof TAG_FIELDS)[number];
+
+export const TAG_LABELS: Record<TagField, string> = {
+  title: "Title", artist: "Artist", albumartist: "Album artist", album: "Album",
+  genre: "Genre", date: "Year", discnumber: "Disc", tracknumber: "Track",
+  narrator: "Narrator", series: "Series", series_part: "Series part", volume: "Volume",
+};
+
+export const HYGIENE_LABELS: Record<string, string> = {
+  system: "OS metadata", temp: "Temporary files", clutter: "Rip logs and clutter",
+  orphan_lyrics: "Orphan lyrics", empty_dirs: "Empty folders",
+};

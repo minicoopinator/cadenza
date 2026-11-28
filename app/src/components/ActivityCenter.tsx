@@ -1,22 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import { Activity, CheckCircle2, Clock3, History, OctagonX, TriangleAlert, Undo2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useStore, type ActivityEntry } from "../lib/store";
 import { Button, Empty } from "./ui";
-
-const shortTime = (ms: number) =>
-  new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
-function operationTime(id: string): number {
-  const parts = id.split("-");
-  if (parts.length >= 2 && /^\d{19}$/.test(parts[1])) return Number(parts[1]) / 1_000_000;
-  if (parts.length >= 4 && /^\d{8}$/.test(parts[0]) && /^\d{6}$/.test(parts[1])) {
-    return new Date(`${parts[0]}T${parts[1].slice(0, 2)}:${parts[1].slice(2, 4)}:${parts[1].slice(4, 6)}`).getTime();
-  }
-  return 0;
-}
 
 function StatusIcon({ status }: { status: ActivityEntry["status"] }) {
   if (status === "done") return <CheckCircle2 className="size-4 shrink-0 text-good" />;
@@ -26,31 +14,21 @@ function StatusIcon({ status }: { status: ActivityEntry["status"] }) {
 }
 
 export function ActivityCenter() {
-  const {
-    activityOpen, setActivityOpen, activity, card, history, refreshHistory,
-    cancelActivity, undoOperation, invalidate, loadTags,
-  } = useStore();
+  const { activityOpen, setActivityOpen, activity, history, refreshHistory,
+    cancelActivity, undoOperation, refreshRoots, refreshStats } = useStore();
   const [tab, setTab] = useState<"activity" | "history">("activity");
-  const [localOnly, setLocalOnly] = useState(true);
 
   useEffect(() => {
     if (activityOpen) void refreshHistory();
   }, [activityOpen, refreshHistory]);
 
-  const shownHistory = useMemo(() => {
-    if (!localOnly || !card) return history;
-    const wanted = card.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-    return history.filter((item) => item.root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === wanted);
-  }, [history, localOnly, card]);
-
   const undo = async (id: string) => {
     try {
       const restored = await undoOperation(id);
+      await Promise.all([refreshRoots(), refreshStats()]);
       toast.success(`Restored ${restored} file${restored === 1 ? "" : "s"}`);
-      invalidate();
-      await loadTags(true);
-    } catch (e) {
-      toast.error((e as Error).message);
+    } catch (error) {
+      toast.error((error as Error).message);
     }
   };
 
@@ -61,8 +39,7 @@ export function ActivityCenter() {
         <Dialog.Content className="glass fixed right-0 top-0 z-50 flex h-full w-[460px] max-w-[94vw] flex-col p-5 shadow-2xl">
           <div className="flex items-center justify-between">
             <Dialog.Title className="flex items-center gap-2 text-[17px] font-semibold">
-              <Activity className="size-5 text-accent-hi" />
-              Activity center
+              <Activity className="size-5 text-accent-hi" /> Activity center
             </Dialog.Title>
             <Dialog.Close asChild>
               <button aria-label="Close activity" className="cursor-pointer rounded-lg p-1.5 text-muted hover:bg-white/10 hover:text-text">
@@ -84,18 +61,16 @@ export function ActivityCenter() {
           <div className="scroll mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
             {tab === "activity" ? (
               activity.length === 0 ? (
-                <Empty icon={<Activity className="size-6" />} title="Nothing running" hint="Builds, imports and bulk edits appear here with their progress and logs." />
+                <Empty icon={<Activity className="size-6" />} title="Nothing running"
+                  hint="Scans, imports and bulk edits appear here with their progress and logs." />
               ) : activity.map((entry) => (
                 <div key={entry.id} className="rounded-2xl border border-white/10 bg-white/[.04] p-3.5">
                   <div className="flex items-start gap-2.5">
                     <StatusIcon status={entry.status} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div className="truncate text-[13.5px] font-semibold">{entry.title}</div>
-                        <div className="shrink-0 text-[11px] tabular-nums text-faint">{shortTime(entry.finished ?? entry.started)}</div>
-                      </div>
+                      <div className="truncate text-[13.5px] font-semibold">{entry.title}</div>
                       {entry.detail && <div className="mt-0.5 text-[12px] text-muted">{entry.detail}</div>}
-                      {entry.card && <div className="mt-0.5 truncate text-[11px] text-faint">{entry.card}</div>}
+                      {entry.root && <div className="mt-0.5 truncate text-[11px] text-faint">{entry.root}</div>}
                     </div>
                     {entry.status === "running" && entry.requestId !== undefined && (
                       <Button size="sm" variant="subtle" onClick={() => void cancelActivity(entry.id)}>Cancel</Button>
@@ -106,37 +81,27 @@ export function ActivityCenter() {
                       {entry.logs.join("\n")}
                     </pre>
                   )}
-                  {entry.operation && <div className="mt-2 text-[11px] text-faint">Undo ID: {entry.operation}</div>}
                 </div>
               ))
-            ) : (
-              <>
-                <label className="flex cursor-pointer items-center gap-2 px-1 text-[12px] text-muted">
-                  <input type="checkbox" checked={localOnly} onChange={(e) => setLocalOnly(e.target.checked)} className="accent-accent-hi" />
-                  Show edits for the selected card only
-                </label>
-                {shownHistory.length === 0 ? (
-                  <Empty icon={<History className="size-6" />} title="No undo history" hint="Tag, cover, lyric and cleanup edits are backed up here." />
-                ) : shownHistory.map((item) => (
-                  <div key={item.id} className="rounded-2xl border border-white/10 bg-white/[.04] p-3.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold">
-                          {new Date(operationTime(item.id)).toLocaleString() || item.id}
-                        </div>
-                        <div className="mt-0.5 truncate text-[11.5px] text-faint">{item.root}</div>
-                      </div>
-                      <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => void undo(item.id)}>Undo</Button>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-muted">
-                      <span>{item.files} file{item.files === 1 ? "" : "s"}</span>
-                      {item.covers > 0 && <span>· {item.covers} cover{item.covers === 1 ? "" : "s"}</span>}
-                      {item.created > 0 && <span>· {item.created} created</span>}
-                    </div>
+            ) : history.length === 0 ? (
+              <Empty icon={<History className="size-6" />} title="No undo history"
+                hint="Tag, cover, lyric and hygiene edits are backed up here." />
+            ) : history.map((item) => (
+              <div key={item.id} className="rounded-2xl border border-white/10 bg-white/[.04] p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold">{item.id.slice(0, 10)}…</div>
+                    <div className="mt-0.5 truncate text-[11.5px] text-faint">{item.root}</div>
                   </div>
-                ))}
-              </>
-            )}
+                  <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => void undo(item.id)}>Undo</Button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-muted">
+                  <span>{item.files} file{item.files === 1 ? "" : "s"}</span>
+                  {item.covers > 0 && <span>· {item.covers} cover{item.covers === 1 ? "" : "s"}</span>}
+                  {item.created > 0 && <span>· {item.created} created</span>}
+                </div>
+              </div>
+            ))}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -1,0 +1,552 @@
+"""Persistent, incremental music catalog.
+
+The catalog is the centre of Cadenza.  A scan only parses files whose path, size,
+timestamps or parser version changed; unchanged files are skipped entirely.  All
+metadata lives in a local SQLite database with FTS5 full-text search.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import tag_io
+
+PARSER_VERSION = "cadenza-1"
+DEFAULT_DB_NAME = "catalog.sqlite3"
+TASTE_FIELDS = ("favorite", "liked", "play_count", "skip_count", "last_played_ns")
+
+
+class CatalogError(Exception):
+    pass
+
+
+def default_db_path():
+    base = Path(os.environ.get("CADENZA_HOME", Path.home() / ".cadenza"))
+    return base / DEFAULT_DB_NAME
+
+
+@dataclass
+class ScanResult:
+    root_id: int
+    parsed: int = 0
+    reused: int = 0
+    added: int = 0
+    changed: int = 0
+    missing: int = 0
+    unreadable: int = 0
+    seconds: float = 0.0
+
+    def as_dict(self):
+        return {
+            "root_id": self.root_id, "parsed": self.parsed, "reused": self.reused,
+            "added": self.added, "changed": self.changed, "missing": self.missing,
+            "unreadable": self.unreadable, "seconds": round(self.seconds, 3),
+        }
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS roots (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_scan_ns INTEGER,
+    parser_version TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY,
+    root_id INTEGER NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
+    path TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    ctime_ns INTEGER NOT NULL,
+    quick_hash TEXT,
+    seen_ns INTEGER,
+    missing INTEGER NOT NULL DEFAULT 0,
+    added_ns INTEGER NOT NULL,
+    modified_ns INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_root_missing ON files(root_id, missing);
+CREATE TABLE IF NOT EXISTS tracks (
+    file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    artist TEXT NOT NULL DEFAULT '',
+    album_artist TEXT NOT NULL DEFAULT '',
+    album TEXT NOT NULL DEFAULT '',
+    genre TEXT NOT NULL DEFAULT '',
+    date TEXT NOT NULL DEFAULT '',
+    year INTEGER,
+    track_no INTEGER,
+    track_total INTEGER,
+    disc_no INTEGER,
+    disc_total INTEGER,
+    duration_ms INTEGER,
+    bitrate INTEGER,
+    sample_rate INTEGER,
+    channels INTEGER,
+    codec TEXT NOT NULL DEFAULT '',
+    rating REAL,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    liked INTEGER,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    skip_count INTEGER NOT NULL DEFAULT 0,
+    last_played_ns INTEGER,
+    has_cover INTEGER NOT NULL DEFAULT 0,
+    has_lyrics INTEGER NOT NULL DEFAULT 0,
+    disease_flags TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS tracks_artist ON tracks(artist);
+CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album);
+CREATE INDEX IF NOT EXISTS tracks_genre ON tracks(genre);
+CREATE INDEX IF NOT EXISTS tracks_year ON tracks(year);
+CREATE TABLE IF NOT EXISTS tag_values (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    field TEXT NOT NULL,
+    value TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY(file_id, field, position)
+);
+CREATE INDEX IF NOT EXISTS tag_values_field ON tag_values(field, value);
+"""
+
+
+class Catalog:
+    def __init__(self, db_path=None):
+        self.db_path = Path(db_path) if db_path else default_db_path()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.has_fts = False
+        self._initialise()
+
+    def _connect(self):
+        connection = sqlite3.connect(str(self.db_path), timeout=30)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
+        connection.execute("PRAGMA foreign_keys=ON")
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            # Another connection may be switching modes at the same moment. WAL is
+            # persistent once set, so there is nothing to retry here.
+            pass
+        connection.execute("PRAGMA synchronous=NORMAL")
+        return connection
+
+    @contextmanager
+    def connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    def _initialise(self):
+        with self.connection() as db:
+            db.executescript(SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tracks)")}
+            for column in TASTE_FIELDS:
+                if column not in columns:
+                    db.execute(f"ALTER TABLE tracks ADD COLUMN {column} "
+                               + ("INTEGER" if column != "last_played_ns" else "INTEGER"))
+            db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', '1')")
+            db.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('parser_version', ?)",
+                       (PARSER_VERSION,))
+            try:
+                db.executescript("""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
+                        title, artist, album_artist, album, genre, date,
+                        content='tracks', content_rowid='file_id',
+                        tokenize='unicode61 remove_diacritics 2'
+                    );
+                    CREATE TRIGGER IF NOT EXISTS tracks_ai AFTER INSERT ON tracks BEGIN
+                        INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre, date)
+                        VALUES (new.file_id, new.title, new.artist, new.album_artist,
+                                new.album, new.genre, new.date);
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS tracks_ad AFTER DELETE ON tracks BEGIN
+                        INSERT INTO tracks_fts(tracks_fts, rowid, title, artist, album_artist,
+                                               album, genre, date)
+                        VALUES ('delete', old.file_id, old.title, old.artist, old.album_artist,
+                                old.album, old.genre, old.date);
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS tracks_au AFTER UPDATE ON tracks BEGIN
+                        INSERT INTO tracks_fts(tracks_fts, rowid, title, artist, album_artist,
+                                               album, genre, date)
+                        VALUES ('delete', old.file_id, old.title, old.artist, old.album_artist,
+                                old.album, old.genre, old.date);
+                        INSERT INTO tracks_fts(rowid, title, artist, album_artist, album, genre, date)
+                        VALUES (new.file_id, new.title, new.artist, new.album_artist,
+                                new.album, new.genre, new.date);
+                    END;
+                """)
+                self.has_fts = True
+            except sqlite3.OperationalError:
+                # A SQLite build without FTS5 still gets a usable, slower catalog.
+                self.has_fts = False
+            db.commit()
+
+    # ---- roots ----------------------------------------------------------------------------
+
+    def add_root(self, path, label=None):
+        path = Path(path).expanduser()
+        try:
+            path = path.resolve(strict=True)
+        except OSError as error:
+            raise CatalogError(f"folder is unavailable: {error}") from error
+        if not path.is_dir():
+            raise CatalogError(f"{path} is not a folder")
+        with self.connection() as db:
+            existing = db.execute("SELECT id FROM roots WHERE path=?", (str(path),)).fetchone()
+            if existing:
+                db.execute("UPDATE roots SET label=?, enabled=1 WHERE id=?",
+                           (label or "", existing["id"]))
+                root_id = existing["id"]
+            else:
+                cursor = db.execute(
+                    "INSERT INTO roots(path, label, enabled, parser_version) VALUES(?, ?, 1, '')",
+                    (str(path), label or ""))
+                root_id = cursor.lastrowid
+            db.commit()
+        return self.get_root(root_id)
+
+    def get_root(self, root_id):
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM roots WHERE id=?", (root_id,)).fetchone()
+        if row is None:
+            raise CatalogError(f"unknown library root {root_id}")
+        return dict(row)
+
+    def list_roots(self):
+        with self.connection() as db:
+            rows = db.execute("""
+                SELECT r.*,
+                       (SELECT COUNT(*) FROM files f WHERE f.root_id=r.id AND f.missing=0) AS tracks,
+                       (SELECT COUNT(DISTINCT t.album_artist || char(0) || t.album)
+                          FROM files f JOIN tracks t ON t.file_id=f.id
+                         WHERE f.root_id=r.id AND f.missing=0) AS albums
+                  FROM roots r ORDER BY r.id
+            """).fetchall()
+        return [dict(row) for row in rows]
+
+    def remove_root(self, root_id):
+        with self.connection() as db:
+            cursor = db.execute("DELETE FROM roots WHERE id=?", (root_id,))
+            db.commit()
+            if not cursor.rowcount:
+                raise CatalogError(f"unknown library root {root_id}")
+        return {"removed": root_id}
+
+    def set_root_enabled(self, root_id, enabled):
+        with self.connection() as db:
+            cursor = db.execute("UPDATE roots SET enabled=? WHERE id=?", (int(bool(enabled)), root_id))
+            db.commit()
+            if not cursor.rowcount:
+                raise CatalogError(f"unknown library root {root_id}")
+        return self.get_root(root_id)
+
+    # ---- scanning --------------------------------------------------------------------------
+
+    def _root_for_path(self, path):
+        text = str(Path(path).resolve())
+        with self.connection() as db:
+            rows = db.execute("SELECT id, path FROM roots WHERE enabled=1").fetchall()
+        matches = [row for row in rows
+                   if text == row["path"] or text.startswith(row["path"] + os.sep)]
+        if not matches:
+            raise CatalogError(f"{text} is not inside a library root")
+        return max(matches, key=lambda row: len(row["path"]))
+
+    def _upsert_file(self, db, root_id, path, info, now):
+        stat = path.stat()
+        row = db.execute("SELECT id, size, mtime_ns, ctime_ns FROM files WHERE path=?",
+                         (str(path),)).fetchone()
+        same = bool(row and row["size"] == stat.st_size
+                    and row["mtime_ns"] == stat.st_mtime_ns
+                    and row["ctime_ns"] == stat.st_ctime_ns)
+        cursor = db.execute("""
+            INSERT INTO files(root_id, path, filename, ext, size, mtime_ns, ctime_ns,
+                              seen_ns, missing, added_ns, modified_ns)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            ON CONFLICT(path) DO UPDATE SET
+                root_id=excluded.root_id, size=excluded.size,
+                mtime_ns=excluded.mtime_ns, ctime_ns=excluded.ctime_ns,
+                seen_ns=excluded.seen_ns, missing=0, modified_ns=excluded.modified_ns
+        """, (root_id, str(path), path.name, path.suffix.lower(), stat.st_size,
+              stat.st_mtime_ns, stat.st_ctime_ns, now, now, now))
+        file_id = cursor.lastrowid if cursor.lastrowid else row["id"]
+        db.execute("DELETE FROM tag_values WHERE file_id=?", (file_id,))
+        db.executemany(
+            "INSERT INTO tag_values(file_id, field, value, position) VALUES(?, ?, ?, ?)",
+            [(file_id, field, position, value)
+             for field, position, value in tag_io.iter_tag_values(info["tags"])])
+        info = {key: value for key, value in info.items()
+                if key not in ("tags", "_relative")}
+        columns = list(info)
+        # Re-reading a file must not erase listening history or taste signals.
+        updates = [c for c in columns if c not in TASTE_FIELDS]
+        db.execute(
+            "INSERT INTO tracks(file_id, {cols}) VALUES(?, {marks}) "
+            "ON CONFLICT(file_id) DO UPDATE SET {updates}".format(
+                cols=", ".join(columns),
+                marks=", ".join("?" for _ in columns),
+                updates=", ".join(f"{c}=excluded.{c}" for c in updates)),
+            (file_id, *[info[c] for c in columns]))
+        return file_id, same
+
+    def _scan_one_root(self, db, root, progress):
+        started = time.monotonic()
+        now = time.time_ns()
+        result = ScanResult(root["id"])
+        root_path = Path(root["path"])
+        existing = {row["path"]: row for row in db.execute(
+            "SELECT id, path, size, mtime_ns, ctime_ns, missing FROM files WHERE root_id=?",
+            (root["id"],)).fetchall()}
+        seen = set()
+        parsed = 0
+        for path in tag_io.visible_files(root_path):
+            seen.add(str(path))
+            parsed += 1
+            if progress and parsed % 500 == 0:
+                progress(f"Checked {parsed:,} files in {root_path.name}…")
+            row = existing.get(str(path))
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            if (row and row["size"] == stat.st_size and row["mtime_ns"] == stat.st_mtime_ns
+                    and row["ctime_ns"] == stat.st_ctime_ns
+                    and root["parser_version"] == PARSER_VERSION
+                    and db.execute("SELECT 1 FROM tracks WHERE file_id=?", (row["id"],)).fetchone()):
+                result.reused += 1
+                continue
+            try:
+                info = tag_io.read_track_info(path, root=root_path)
+            except (tag_io.TagReadError, OSError):
+                result.unreadable += 1
+                db.execute("""
+                    INSERT INTO files(root_id, path, filename, ext, size, mtime_ns, ctime_ns,
+                                      seen_ns, missing, added_ns, modified_ns)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET seen_ns=excluded.seen_ns, missing=0,
+                        size=excluded.size, mtime_ns=excluded.mtime_ns,
+                        ctime_ns=excluded.ctime_ns, modified_ns=excluded.modified_ns
+                """, (root["id"], str(path), path.name, path.suffix.lower(), stat.st_size,
+                      stat.st_mtime_ns, stat.st_ctime_ns, now, now, now))
+                continue
+            _file_id, same = self._upsert_file(db, root["id"], path, info, now)
+            result.parsed += 1
+            if same and row:
+                result.changed += 1
+            else:
+                result.added += 1
+        missing = [path for path, row in existing.items()
+                   if row["missing"] == 0 and path not in seen]
+        if missing:
+            missing_set = set(missing)
+            db.executemany("UPDATE files SET missing=1 WHERE id=?",
+                           [(row["id"],) for path, row in existing.items() if path in missing_set])
+            result.missing = len(missing)
+        db.execute("UPDATE roots SET last_scan_ns=?, parser_version=? WHERE id=?",
+                   (now, PARSER_VERSION, root["id"]))
+        result.seconds = time.monotonic() - started
+        return result
+
+    def scan(self, root_id=None, path=None, progress=None):
+        """Scan one root, or every enabled root.  Only changed files are parsed."""
+        with self.connection() as db:
+            if root_id is not None:
+                row = db.execute("SELECT * FROM roots WHERE id=?", (root_id,)).fetchone()
+                if row is None:
+                    raise CatalogError(f"unknown library root {root_id}")
+                roots = [dict(row)]
+            elif path is not None:
+                wanted = Path(path).expanduser().resolve()
+                row = db.execute("SELECT * FROM roots WHERE path=?", (str(wanted),)).fetchone()
+                if row is None:
+                    raise CatalogError(f"{wanted} is not a library root")
+                roots = [dict(row)]
+            else:
+                roots = [dict(row) for row in db.execute(
+                    "SELECT * FROM roots WHERE enabled=1 ORDER BY id").fetchall()]
+            if not roots:
+                raise CatalogError("no library roots configured")
+            results = []
+            for root in roots:
+                if progress:
+                    progress(f"Scanning {root['path']}…")
+                results.append(self._scan_one_root(db, root, progress))
+                db.commit()
+        return {"roots": [result.as_dict() for result in results],
+                "parsed": sum(r.parsed for r in results),
+                "reused": sum(r.reused for r in results),
+                "added": sum(r.added for r in results),
+                "changed": sum(r.changed for r in results),
+                "missing": sum(r.missing for r in results),
+                "unreadable": sum(r.unreadable for r in results),
+                "seconds": round(sum(r.seconds for r in results), 3)}
+
+    def refresh_paths(self, paths):
+        """Re-index specific files after an edit; used by the tag engine."""
+        if not paths:
+            return {"refreshed": 0}
+        refreshed = 0
+        with self.connection() as db:
+            now = time.time_ns()
+            for raw in paths:
+                path = Path(raw)
+                if not path.is_absolute():
+                    path = Path.cwd() / path
+                path = path.resolve()
+                if not path.is_file():
+                    row = db.execute("SELECT id FROM files WHERE path=?", (str(path),)).fetchone()
+                    if row:
+                        db.execute("UPDATE files SET missing=1 WHERE id=?", (row["id"],))
+                    continue
+                try:
+                    root = self._root_for_path(path)
+                except CatalogError:
+                    continue
+                info = tag_io.read_track_info(path, root=Path(root["path"]))
+                self._upsert_file(db, root["id"], path, info, now)
+                refreshed += 1
+            db.commit()
+        return {"refreshed": refreshed}
+
+    def feedback(self, path, played=False, skipped=False, liked=None, favorite=None):
+        """Record a play, skip or taste signal for one catalogued track."""
+        absolute = str(Path(path).expanduser().resolve())
+        with self.connection() as db:
+            row = db.execute("SELECT id FROM files WHERE path=?", (absolute,)).fetchone()
+            if row is None:
+                raise CatalogError(f"track is not in the catalog: {path}")
+            sets, values = [], []
+            if played:
+                sets.append("play_count=play_count+1")
+                sets.append("last_played_ns=?")
+                values.append(time.time_ns())
+            if skipped:
+                sets.append("skip_count=skip_count+1")
+            if liked is not None:
+                sets.append("liked=?")
+                values.append(None if liked is None else int(bool(liked)))
+            if favorite is not None:
+                sets.append("favorite=?")
+                values.append(int(bool(favorite)))
+            if sets:
+                db.execute(f"UPDATE tracks SET {', '.join(sets)} WHERE file_id=?",
+                           [*values, row["id"]])
+                db.commit()
+            track = db.execute(
+                "SELECT file_id, liked, play_count, skip_count, favorite, last_played_ns "
+                "FROM tracks WHERE file_id=?", (row["id"],)).fetchone()
+        return dict(track)
+
+    # ---- querying --------------------------------------------------------------------------
+
+    def _fts_expression(self, text):
+        terms = str(text or "").split()
+        return " AND ".join('"' + term.replace('"', '""') + '"*' for term in terms)
+
+    def query(self, params=None):
+        params = params or {}
+        where = ["f.missing=0"]
+        values = []
+        if params.get("root_id") is not None:
+            where.append("f.root_id=?")
+            values.append(int(params["root_id"]))
+        text = str(params.get("q") or "").strip()
+        if text:
+            if self.has_fts:
+                where.append("t.file_id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?)")
+                values.append(self._fts_expression(text))
+            else:
+                where.append("(" + " OR ".join(
+                    f"LOWER(COALESCE(t.{field}, '')) LIKE ?" for field in tag_io.SEARCH_FIELDS
+                ) + " OR LOWER(f.path) LIKE ?)")
+                values.extend(["%" + text.lower() + "%"] * (len(tag_io.SEARCH_FIELDS) + 1))
+        for field in ("artist", "album_artist", "album", "genre", "codec"):
+            if params.get(field):
+                where.append(f"t.{field}=?")
+                values.append(params[field])
+        if params.get("year_from") is not None:
+            where.append("t.year>=?")
+            values.append(int(params["year_from"]))
+        if params.get("year_to") is not None:
+            where.append("t.year<=?")
+            values.append(int(params["year_to"]))
+        if params.get("favorite") is not None:
+            where.append("t.favorite=?")
+            values.append(int(bool(params["favorite"])))
+        for flag in ("has_cover", "has_lyrics"):
+            if params.get(flag) is not None:
+                where.append(f"t.{flag}=?")
+                values.append(int(bool(params[flag])))
+        clause = " AND ".join(where)
+        sorts = {
+            "title": "t.title COLLATE NOCASE, t.artist COLLATE NOCASE",
+            "artist": "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.track_no",
+            "album": "t.album COLLATE NOCASE, t.disc_no, t.track_no",
+            "year": "t.year DESC, t.artist COLLATE NOCASE",
+            "duration": "t.duration_ms DESC",
+            "recent": "f.modified_ns DESC",
+            "path": "f.path COLLATE NOCASE",
+        }
+        order = sorts.get(params.get("sort", "path"), sorts["path"])
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(1000, max(1, int(params.get("page_size", 100))))
+        offset = (page - 1) * page_size
+        with self.connection() as db:
+            total = db.execute(
+                f"SELECT COUNT(*) FROM tracks t JOIN files f ON f.id=t.file_id WHERE {clause}",
+                values).fetchone()[0]
+            rows = db.execute(f"""
+                SELECT f.id AS file_id, f.path, f.root_id, r.path AS root_path,
+                       f.size, f.mtime_ns, t.*
+                  FROM tracks t JOIN files f ON f.id=t.file_id JOIN roots r ON r.id=f.root_id
+                 WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?
+            """, [*values, page_size, offset]).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["relative"] = Path(item["path"]).relative_to(item["root_path"]).as_posix()
+            except ValueError:
+                item["relative"] = Path(item["path"]).name
+            items.append(item)
+        return {"items": items, "total": total, "page": page, "page_size": page_size,
+                "has_more": offset + len(items) < total}
+
+    def stats(self):
+        with self.connection() as db:
+            row = db.execute("""
+                SELECT COUNT(*) AS files,
+                       SUM(CASE WHEN missing=0 THEN 1 ELSE 0 END) AS tracks,
+                       SUM(CASE WHEN missing=1 THEN 1 ELSE 0 END) AS missing,
+                       SUM(COALESCE((SELECT duration_ms FROM tracks WHERE file_id=files.id), 0)) AS duration_ms
+                  FROM files
+            """).fetchone()
+            artists = db.execute("SELECT COUNT(DISTINCT artist) FROM tracks").fetchone()[0]
+            albums = db.execute(
+                "SELECT COUNT(DISTINCT album_artist || char(0) || album) FROM tracks").fetchone()[0]
+            roots = db.execute("SELECT COUNT(*) FROM roots").fetchone()[0]
+        return {
+            "files": row["files"] or 0, "tracks": row["tracks"] or 0,
+            "missing": row["missing"] or 0, "artists": artists, "albums": albums,
+            "roots": roots, "duration_ms": row["duration_ms"] or 0,
+            "parser_version": PARSER_VERSION, "fts": self.has_fts,
+            "database": str(self.db_path),
+        }
+
+    def all_tracks(self, limit=None):
+        """Compact track list for the playlist builder."""
+        params = {"page_size": limit or 100000, "sort": "path"}
+        return self.query(params)["items"]

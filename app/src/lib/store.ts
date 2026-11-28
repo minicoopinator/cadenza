@@ -1,13 +1,14 @@
 import { create } from "zustand";
 import { core } from "./core";
-import type { CardInfo, DetectedCard, LibraryData, OperationDetail, TagRow } from "./types";
+import type { CatalogStats, OperationDetail, PlayableTrack, Root } from "./types";
 
 export type ActivityStatus = "running" | "done" | "error" | "cancelled";
+
 export interface ActivityEntry {
   id: string;
   title: string;
   detail: string;
-  card: string;
+  root: string;
   status: ActivityStatus;
   started: number;
   finished?: number;
@@ -17,10 +18,6 @@ export interface ActivityEntry {
 }
 
 export interface Settings {
-  fastBuild: boolean;
-  scope: 0 | 1;
-  firmwareVersion: string;
-  logLimit: number;
   imageBaseUrl: string;
   imageApiKey: string;
   imageModel: string;
@@ -28,212 +25,136 @@ export interface Settings {
 }
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
-const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* storage unavailable */ } };
+const write = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* unavailable */ } };
 
-const saved = read("card") ?? "";
 const savedTheme = read("theme") === "light" ? "light" : "dark";
 const savedSettings: Settings = (() => {
   try {
-    const raw = read("settings");
-    if (!raw) throw new Error("empty");
-    const value = JSON.parse(raw) as Partial<Settings>;
+    const parsed = JSON.parse(read("settings") ?? "{}") as Partial<Settings>;
     return {
-      fastBuild: typeof value.fastBuild === "boolean" ? value.fastBuild : true,
-      scope: value.scope === 1 ? 1 : 0,
-      firmwareVersion: typeof value.firmwareVersion === "string" ? value.firmwareVersion : "",
-      logLimit: Number.isFinite(value.logLimit) ? Math.min(1000, Math.max(20, Number(value.logLimit))) : 200,
-      imageBaseUrl: typeof value.imageBaseUrl === "string" ? value.imageBaseUrl : "http://127.0.0.1:1234/v1",
-      imageApiKey: typeof value.imageApiKey === "string" ? value.imageApiKey : "",
-      imageModel: typeof value.imageModel === "string" ? value.imageModel : "",
-      imagePrompt: typeof value.imagePrompt === "string" ? value.imagePrompt :
-        "Square playlist cover art, bold graphic design, no text, high contrast, music mood",
+      imageBaseUrl: parsed.imageBaseUrl ?? "",
+      imageApiKey: parsed.imageApiKey ?? "",
+      imageModel: parsed.imageModel ?? "",
+      imagePrompt: parsed.imagePrompt ?? "",
     };
   } catch {
-    return {
-      fastBuild: true, scope: 0, firmwareVersion: "", logLimit: 200,
-      imageBaseUrl: "http://127.0.0.1:1234/v1", imageApiKey: "", imageModel: "",
-      imagePrompt: "Square playlist cover art, bold graphic design, no text, high contrast, music mood",
-    };
-  }
-})();
-const savedActivity: ActivityEntry[] = (() => {
-  try {
-    const raw = read("activity");
-    const value = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(value)) return [];
-    return value.slice(0, 20).map((item, index) => {
-      const entry = item as ActivityEntry;
-      const running = entry.status === "running";
-      return {
-        ...entry,
-        status: running ? "cancelled" : entry.status,
-        logs: Array.isArray(entry.logs) ? entry.logs.slice(-savedSettings.logLimit) : [],
-        detail: running ? "Interrupted — the app restarted" : String(entry.detail ?? ""),
-        finished: running ? Date.now() : entry.finished,
-        card: String(entry.card ?? ""),
-        title: String(entry.title ?? "Activity"),
-        id: String(entry.id ?? `${Date.now()}-${index}`),
-        started: Number(entry.started) || Date.now(),
-      };
-    });
-  } catch {
-    return [];
+    return { imageBaseUrl: "", imageApiKey: "", imageModel: "", imagePrompt: "" };
   }
 })();
 
-if (typeof document !== "undefined") {
-  document.documentElement.dataset.theme = savedTheme;
-}
-
-interface State {
+interface Store {
   connected: boolean;
-  vibrant: boolean;
+  setConnected: (value: boolean) => void;
   theme: "dark" | "light";
-  card: string;
-  info: CardInfo | null;
-  infoError: string | null;
-  cards: DetectedCard[];
-  library: LibraryData | null;
-  libraryLoading: boolean;
-  tagRows: TagRow[] | null;
-  tagsLoading: boolean;
+  setTheme: (value: "dark" | "light") => void;
+  vibrant: boolean;
+  setVibrant: (value: boolean) => void;
   settings: Settings;
+  setSettings: (settings: Settings) => void;
+
+  roots: Root[];
+  stats: CatalogStats | null;
+  setRoots: (roots: Root[]) => void;
+  setStats: (stats: Store["stats"]) => void;
+  refreshRoots: () => Promise<void>;
+  refreshStats: () => Promise<void>;
+
   activity: ActivityEntry[];
   activityOpen: boolean;
-  history: OperationDetail[];
-  setConnected: (c: boolean) => void;
-  setVibrant: (v: boolean) => void;
-  setTheme: (t: "dark" | "light") => void;
-  setCard: (path: string) => Promise<void>;
-  refreshInfo: () => Promise<void>;
-  refreshCards: () => Promise<void>;
-  loadLibrary: (force?: boolean) => Promise<void>;
-  loadTags: (force?: boolean) => Promise<void>;
-  invalidate: () => void;
-  updateSettings: (patch: Partial<Settings>) => void;
   setActivityOpen: (open: boolean) => void;
-  startActivity: (title: string, options?: { detail?: string; requestId?: number; card?: string }) => string;
-  activityLog: (id: string, line: string) => void;
-  setActivityRequest: (id: string, requestId: number) => void;
-  finishActivity: (id: string, status: ActivityStatus, options?: { operation?: string; detail?: string }) => void;
+  startActivity: (entry: Omit<ActivityEntry, "id" | "started" | "logs" | "status">) => string;
+  appendLog: (id: string, line: string) => void;
+  finishActivity: (id: string, status: ActivityStatus, operation?: string) => void;
   cancelActivity: (id: string) => Promise<void>;
+  history: OperationDetail[];
   refreshHistory: () => Promise<void>;
-  undoOperation: (operation?: string) => Promise<number>;
-  undoLastForCard: () => Promise<number>;
+  undoOperation: (id: string) => Promise<number>;
+
+  queue: PlayableTrack[];
+  currentIndex: number;
+  playing: boolean;
+  setQueue: (tracks: PlayableTrack[], index?: number) => void;
+  setCurrentIndex: (index: number) => void;
+  setPlaying: (playing: boolean) => void;
+  next: () => void;
+  previous: () => void;
 }
 
-const sameRoot = (a: string, b: string) =>
-  a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() ===
-  b.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+let activityCounter = 0;
 
-const persistActivity = (entries: ActivityEntry[]) => {
-  write("activity", JSON.stringify(entries.slice(0, 20)));
-};
-
-export const useStore = create<State>((set, get) => ({
-  connected: false, vibrant: false, theme: savedTheme, card: saved, info: null, infoError: null, cards: [],
-  library: null, libraryLoading: false, tagRows: null, tagsLoading: false,
-  settings: savedSettings, activity: savedActivity, activityOpen: false, history: [],
+export const useStore = create<Store>((set, get) => ({
+  connected: false,
   setConnected: (connected) => set({ connected }),
+  theme: savedTheme,
+  setTheme: (theme) => { write("theme", theme); set({ theme }); },
+  vibrant: true,
   setVibrant: (vibrant) => set({ vibrant }),
-  setTheme: (theme) => {
-    write("theme", theme);
-    if (typeof document !== "undefined") document.documentElement.dataset.theme = theme;
-    set({ theme });
+  settings: savedSettings,
+  setSettings: (settings) => { write("settings", JSON.stringify(settings)); set({ settings }); },
+
+  roots: [],
+  stats: null,
+  setRoots: (roots) => set({ roots }),
+  setStats: (stats) => set({ stats }),
+  refreshRoots: async () => {
+    try {
+      const result = await core.rootList();
+      set({ roots: result.roots });
+    } catch { /* offline */ }
   },
-  async setCard(path) {
-    write("card", path);
-    set({ card: path, library: null, tagRows: null, info: null, infoError: null });
-    await get().refreshInfo();
+  refreshStats: async () => {
+    try { set({ stats: await core.stats() }); } catch { /* offline */ }
   },
-  async refreshInfo() {
-    const { card } = get();
-    if (!card.trim()) return set({ info: null, infoError: null });
-    try { set({ info: await core.inspectCard(card), infoError: null }); }
-    catch (e) { set({ info: null, infoError: (e as Error).message }); }
-  },
-  async refreshCards() {
-    try { set({ cards: await core.listCards() }); } catch { set({ cards: [] }); }
-  },
-  async loadLibrary(force = false) {
-    const { card, library, libraryLoading } = get();
-    if (!card || libraryLoading || (library && !force)) return;
-    set({ libraryLoading: true });
-    try { set({ library: await core.library(card) }); }
-    finally { set({ libraryLoading: false }); }
-  },
-  async loadTags(force = false) {
-    const { card, tagRows, tagsLoading } = get();
-    if (!card || tagsLoading || (tagRows && !force)) return;
-    set({ tagsLoading: true });
-    try { set({ tagRows: await core.tags(card) }); }
-    finally { set({ tagsLoading: false }); }
-  },
-  invalidate: () => set({ library: null, tagRows: null }),
-  updateSettings(patch) {
-    const settings = { ...get().settings, ...patch };
-    write("settings", JSON.stringify(settings));
-    set({ settings });
-  },
+
+  activity: [],
+  activityOpen: false,
   setActivityOpen: (activityOpen) => set({ activityOpen }),
-  startActivity(title, options = {}) {
-    const id = typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const entry: ActivityEntry = {
-      id, title, detail: options.detail ?? "", card: options.card ?? get().card,
-      status: "running", started: Date.now(), requestId: options.requestId, logs: [],
-    };
-    const activity = [entry, ...get().activity].slice(0, 20);
-    persistActivity(activity);
-    set({ activity });
+  startActivity: (entry) => {
+    const id = `${Date.now()}-${++activityCounter}`;
+    const item: ActivityEntry = { ...entry, id, started: Date.now(), logs: [], status: "running" };
+    set((state) => ({ activity: [item, ...state.activity].slice(0, 12) }));
     return id;
   },
-  activityLog(id, line) {
-    const limit = get().settings.logLimit;
-    const activity = get().activity.map((entry) => entry.id === id
-      ? { ...entry, logs: [...entry.logs, line].slice(-limit) } : entry);
-    persistActivity(activity);
-    set({ activity });
-  },
-  setActivityRequest(id, requestId) {
-    const activity = get().activity.map((entry) => entry.id === id ? { ...entry, requestId } : entry);
-    persistActivity(activity);
-    set({ activity });
-  },
-  finishActivity(id, status, options = {}) {
-    const activity = get().activity.map((entry) => entry.id === id ? {
-      ...entry, status,
-      finished: Date.now(),
-      requestId: undefined,
-      operation: options.operation ?? entry.operation,
-      detail: options.detail ?? entry.detail,
-    } : entry);
-    persistActivity(activity);
-    set({ activity });
-    void get().refreshHistory();
-  },
-  async cancelActivity(id) {
+  appendLog: (id, line) => set((state) => ({
+    activity: state.activity.map((item) => item.id === id
+      ? { ...item, logs: [...item.logs, line].slice(-80) } : item),
+  })),
+  finishActivity: (id, status, operation) => set((state) => ({
+    activity: state.activity.map((item) => item.id === id
+      ? { ...item, status, finished: Date.now(), operation: operation ?? item.operation } : item),
+  })),
+  cancelActivity: async (id) => {
     const entry = get().activity.find((item) => item.id === id);
-    if (entry?.requestId != null) {
-      try { await core.cancel(entry.requestId); }
-      catch (e) { get().activityLog(id, `Cancel failed: ${(e as Error).message}`); }
+    if (entry?.requestId !== undefined) {
+      try { await core.cancel(entry.requestId); } catch { /* already finished */ }
     }
   },
-  async refreshHistory() {
-    try { set({ history: await core.operationHistory() }); } catch { set({ history: [] }); }
+  history: [],
+  refreshHistory: async () => {
+    try { set({ history: await core.operationHistory() }); } catch { /* offline */ }
   },
-  async undoOperation(operation) {
-    const restored = (await core.undo(operation)).restored;
-    get().invalidate();
-    await get().refreshHistory();
-    return restored;
+  undoOperation: async (id) => {
+    const result = await core.undo(id);
+    await Promise.all([get().refreshRoots(), get().refreshStats(), get().refreshHistory()]);
+    return result.restored;
   },
-  async undoLastForCard() {
-    const { card } = get();
-    if (!card) throw new Error("Choose a card first");
-    await get().refreshHistory();
-    const last = get().history.find((item) => sameRoot(item.root, card));
-    if (!last) throw new Error("No edits recorded for this card");
-    return get().undoOperation(last.id);
+
+  queue: [],
+  currentIndex: -1,
+  playing: false,
+  setQueue: (queue, index = 0) => set({ queue, currentIndex: queue.length ? index : -1, playing: queue.length > 0 }),
+  setCurrentIndex: (currentIndex) => set({ currentIndex }),
+  setPlaying: (playing) => set({ playing }),
+  next: () => {
+    const { queue, currentIndex } = get();
+    if (!queue.length) return;
+    const index = currentIndex + 1;
+    set(index < queue.length
+      ? { currentIndex: index, playing: true }
+      : { currentIndex: -1, playing: false });
+  },
+  previous: () => {
+    const { currentIndex } = get();
+    if (currentIndex > 0) set({ currentIndex: currentIndex - 1, playing: true });
   },
 }));

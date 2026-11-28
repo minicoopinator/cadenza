@@ -1,0 +1,488 @@
+"""JSON-lines RPC over stdio, so the GUI (the Tauri app) can drive the core.
+
+One JSON object per line on stdin:   {"id": 1, "method": "catalog_stats", "params": {}}
+Replies on stdout:                   {"id": 1, "ok": true, "result": ...}
+                                     {"id": 1, "ok": false, "error": {...}}
+Progress events (long calls):        {"event": "progress", "id": 1, "line": "..."}
+Anything else printed by the core is diverted to stderr so stdout stays a clean channel.
+"""
+import base64
+import binascii
+import io
+import json
+import os
+import sys
+import threading
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import __version__, ai_art, catalog, cleanup, core, editor, lyrics, playlists
+from .paths import PathEscape
+
+PROTOCOL = 2
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_LINE_BYTES = 4 * 1024 * 1024
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+HEAVY = threading.Lock()
+METHODS = {}
+CANCEL = {}
+CANCEL_LOCK = threading.Lock()
+
+
+class Cancelled(Exception):
+    """A client asked to stop a long-running request."""
+
+
+class RpcError(Exception):
+    def __init__(self, message, code="error"):
+        super().__init__(message)
+        self.code = code
+
+
+def method(name=None, heavy=False):
+    def register(function):
+        METHODS[name or function.__name__] = (function, heavy)
+        return function
+    return register
+
+
+def data_url(data, mime):
+    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+
+def png_from_rgb(rgb, size):
+    from PIL import Image
+    out = io.BytesIO()
+    Image.frombytes("RGB", (size, size), rgb).save(out, "PNG")
+    return out.getvalue()
+
+
+def sniff_mime(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    return "application/octet-stream"
+
+
+def image_bytes(params):
+    """Read cover art from a bounded data URL or an explicitly chosen image file."""
+    if params.get("image_b64"):
+        encoded = str(params["image_b64"])
+        prefix, separator, payload = encoded.partition(",")
+        if not separator or not prefix.startswith("data:image/") or ";base64" not in prefix:
+            raise RpcError("only image data URLs are accepted", "image")
+        if len(payload) > MAX_IMAGE_BYTES * 4 // 3 + 4:
+            raise RpcError(f"image too large (maximum {MAX_IMAGE_BYTES // 1024 // 1024} MB)", "image")
+        try:
+            return base64.b64decode(payload, validate=True)
+        except (ValueError, binascii.Error) as error:
+            raise RpcError(f"invalid image data: {error}", "image") from error
+    if params.get("image_path"):
+        path = Path(str(params["image_path"])).expanduser()
+        if path.is_symlink():
+            raise RpcError("image path must not be a symlink", "image")
+        if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
+            raise RpcError("choose an image file (JPEG, PNG, WebP, BMP or GIF)", "image")
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(MAX_IMAGE_BYTES + 1)
+        except OSError as error:
+            raise RpcError(f"can't read image: {error}", "image") from error
+        if len(data) > MAX_IMAGE_BYTES:
+            raise RpcError(f"image too large (maximum {MAX_IMAGE_BYTES // 1024 // 1024} MB)", "image")
+        return data
+    return None
+
+
+# ---- methods ------------------------------------------------------------------------------
+
+@method()
+def cancel(params, emit):
+    """Cooperatively cancel an in-flight request (checked at each progress event)."""
+    with CANCEL_LOCK:
+        events = [event for wanted, event in CANCEL.values() if wanted == params.get("id")]
+    for event in events:
+        event.set()
+    return {"cancelled": bool(events)}
+
+
+@method()
+def ping(params, emit):
+    return {"version": __version__, "protocol": PROTOCOL,
+            "database": str(catalog.default_db_path())}
+
+
+@method()
+def browse_dirs(params, emit):
+    return core.browse_dirs(params.get("path"))
+
+
+@method()
+def catalog_root_add(params, emit):
+    try:
+        return catalog.Catalog().add_root(params["path"], params.get("label"))
+    except (catalog.CatalogError, OSError) as error:
+        raise RpcError(str(error), "catalog") from error
+
+
+@method()
+def catalog_root_list(params, emit):
+    return {"roots": catalog.Catalog().list_roots()}
+
+
+@method()
+def catalog_root_remove(params, emit):
+    return catalog.Catalog().remove_root(params["root_id"])
+
+
+@method()
+def catalog_root_set_enabled(params, emit):
+    return catalog.Catalog().set_root_enabled(params["root_id"], params.get("enabled", True))
+
+
+@method(heavy=True)
+def catalog_scan(params, emit):
+    try:
+        return catalog.Catalog().scan(root_id=params.get("root_id"),
+                                      path=params.get("path"), progress=emit)
+    except (catalog.CatalogError, OSError) as error:
+        raise RpcError(str(error), "catalog") from error
+
+
+@method()
+def catalog_query(params, emit):
+    return catalog.Catalog().query(params)
+
+
+@method()
+def catalog_stats(params, emit):
+    return catalog.Catalog().stats()
+
+
+@method()
+def library(params, emit):
+    """Compact track list plus playlists, for the playlist builder."""
+    items = catalog.Catalog().all_tracks(limit=int(params.get("limit", 50000)))
+    tracks = [{"path": item["path"], "title": item["title"], "artist": item["artist"],
+               "album": item["album"], "album_artist": item["album_artist"],
+               "genre": item["genre"], "year": item["year"], "disc": item["disc_no"],
+               "number": item["track_no"], "duration_ms": item["duration_ms"]}
+              for item in items]
+    existing = playlists.list_playlists(params["path"], [item["path"] for item in tracks])
+    return {"tracks": tracks, "unreadable": [],
+            "playlists": [{"relative": p.relative, "name": p.name, "tracks": p.tracks,
+                           "missing": p.missing} for p in existing]}
+
+
+@method()
+def save_playlist(params, emit):
+    try:
+        target = core.write_playlist(params["path"], params["name"], params["tracks"],
+                                     params.get("folder", "Playlists"),
+                                     overwrite=params.get("overwrite", False))
+    except core.CompanionError as error:
+        code = "exists" if "already exists" in str(error) else "error"
+        raise RpcError(str(error), code) from error
+    return {"file": target.name, "count": len(params["tracks"])}
+
+
+@method(heavy=True)
+def image_models(params, emit):
+    try:
+        return {"models": ai_art.fetch_models(params["base_url"], params.get("api_key", ""))}
+    except core.CompanionError as error:
+        raise RpcError(str(error)) from error
+
+
+@method(heavy=True)
+def image_generate(params, emit):
+    try:
+        data = ai_art.generate(params["base_url"], params.get("model", ""),
+                               params.get("prompt", ""), params.get("api_key", ""),
+                               params.get("size", "1024x1024"))
+    except core.CompanionError as error:
+        raise RpcError(str(error)) from error
+    return {"image": data_url(data, "image/jpeg")}
+
+
+@method(heavy=True)
+def tags(params, emit):
+    root = params["path"]
+    rows = editor.scan_tracks(root)
+    return [{"path": path, "tags": values} for path, values in rows]
+
+
+@method(heavy=True)
+def apply_edits(params, emit):
+    cover = image_bytes(params)
+    if cover is None and params.get("resize_current") and params.get("changes"):
+        first_track = next(iter(params["changes"]))
+        cover = editor.current_cover(params["path"], first_track)
+        if cover is None:
+            raise RpcError("no current cover art to resize", "image")
+    try:
+        result = editor.apply(
+            params["path"], params["changes"], cover=cover,
+            embed=params.get("embed", True), folder=params.get("folder", False),
+            max_side=params.get("max_side", editor.MAX_COVER_SIDE),
+            square_crop=bool(params.get("square_crop", False)),
+        )
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+    catalog.Catalog().refresh_paths(
+        [str(Path(params["path"]).resolve() / path) for path in result.changed])
+    return {"operation": result.operation, "changed": result.changed,
+            "skipped": result.skipped, "covers_written": result.covers_written}
+
+
+@method(heavy=True)
+def bulk_resize_covers(params, emit):
+    """Re-embed each selected track's own cover as a square, in one undo."""
+    tracks = params.get("tracks", [])
+    if not isinstance(tracks, list) or not tracks:
+        raise RpcError("select at least one track", "edit")
+    max_side = params.get("max_side", editor.PREVIEW_SIZE)
+    try:
+        max_side = int(max_side)
+    except (TypeError, ValueError) as error:
+        raise RpcError("invalid cover size", "edit") from error
+    if not 16 <= max_side <= editor.MAX_COVER_SIDE:
+        raise RpcError(f"cover size must be between 16 and {editor.MAX_COVER_SIDE}", "edit")
+    emit(f"Resizing {len(tracks)} cover{'s' if len(tracks) != 1 else ''} to {max_side}×{max_side}…")
+    try:
+        result = editor.bulk_resize_covers(params["path"], tracks, max_side=max_side)
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+    catalog.Catalog().refresh_paths(
+        [str(Path(params["path"]).resolve() / path) for path in result.changed])
+    return {"operation": result.operation, "changed": result.changed,
+            "skipped": result.skipped}
+
+
+@method(heavy=True)
+def undo(params, emit):
+    try:
+        restored = editor.undo(params.get("operation"))
+    except editor.EditError as error:
+        raise RpcError(str(error), "nothing") from error
+    detail = editor.operation_details()
+    if detail:
+        catalog.Catalog().refresh_paths([])
+    return {"restored": restored}
+
+
+@method()
+def list_operations(params, emit):
+    return editor.list_operations()
+
+
+@method()
+def operation_history(params, emit):
+    return editor.operation_details()
+
+
+@method(heavy=True)
+def lyrics_scan(params, emit):
+    return lyrics.scan_lyrics(params["path"])
+
+
+@method(heavy=True)
+def lyrics_read(params, emit):
+    try:
+        return lyrics.read_lyrics(params["path"], params["track"])
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+
+
+@method(heavy=True)
+def lyrics_apply(params, emit):
+    try:
+        result = lyrics.apply_lyrics(params["path"], params["changes"],
+                                     mode=params.get("mode", "both"))
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+    catalog.Catalog().refresh_paths(
+        [str(Path(params["path"]).resolve() / path) for path in result.changed])
+    return {"operation": result.operation, "changed": result.changed,
+            "skipped": result.skipped}
+
+
+@method(heavy=True)
+def lyrics_import_album(params, emit):
+    """Fetch and save every track on an album as one undoable operation."""
+    try:
+        result = lyrics.import_album(params["path"], params["tracks"],
+                                     mode=params.get("mode", "both"), emit=emit,
+                                     only_missing=bool(params.get("only_missing", False)))
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+    catalog.Catalog().refresh_paths(
+        [str(Path(params["path"]).resolve() / path) for path in result.get("changed", [])])
+    return result
+
+
+@method()
+def lyrics_fetch(params, emit):
+    try:
+        return lyrics.fetch_lrclib(
+            params["path"], params["track"],
+            title=params.get("title"), artist=params.get("artist"),
+            album=params.get("album"), duration=params.get("duration"),
+        )
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+
+
+@method()
+def cover_current(params, emit):
+    details = editor.cover_details(params["path"], params["track"])
+    data = details["data"]
+    return {
+        "image": data_url(data, sniff_mime(data)) if data else None,
+        "source": details["source"],
+        "active": details["active"],
+        "embedded": details["embedded"],
+        "folder": details["folder"],
+        "has_cover_jpg": details["has_cover_jpg"],
+    }
+
+
+@method(heavy=True)
+def covers_grid(params, emit):
+    """One data URL per representative track, for album cover tiles."""
+    out = {}
+    for relative in params.get("tracks", []):
+        try:
+            data = editor.current_cover(params["path"], relative)
+            out[relative] = data_url(data, sniff_mime(data)) if data else None
+        except (editor.EditError, OSError):
+            out[relative] = None
+    return out
+
+
+@method()
+def cover_preview(params, emit):
+    data = image_bytes(params)
+    if data is None and params.get("path") and params.get("track"):
+        data = editor.current_cover(params["path"], params["track"])
+    if data is None:
+        raise RpcError("no image given")
+    try:
+        max_side = params.get("max_side", editor.MAX_COVER_SIDE)
+        square_crop = bool(params.get("square_crop", False))
+        prepared = editor.prepare_cover(data, max_side=max_side, square_crop=square_crop)
+        info = editor._image_info(prepared)
+        rgb, size = editor.device_preview(prepared)
+    except editor.EditError as error:
+        raise RpcError(str(error), "image") from error
+    return {"device": data_url(png_from_rgb(rgb, size), "image/png"),
+            "image": data_url(prepared, "image/jpeg"), "size": size,
+            "prepared_width": info["width"], "prepared_height": info["height"],
+            "prepared_bytes": info["bytes"]}
+
+
+@method()
+def track_feedback(params, emit):
+    try:
+        return catalog.Catalog().feedback(
+            params["path"], played=params.get("played", False),
+            skipped=params.get("skipped", False), liked=params.get("liked"),
+            favorite=params.get("favorite"))
+    except (catalog.CatalogError, OSError) as error:
+        raise RpcError(str(error), "catalog") from error
+
+
+@method()
+def hygiene_scan(params, emit):
+    """List removable clutter; nothing is changed until hygiene_remove is called."""
+    return {"items": cleanup.scan(params["path"], params.get("categories"))}
+
+
+@method(heavy=True)
+def hygiene_remove(params, emit):
+    try:
+        result = cleanup.remove(params["path"], params.get("paths", []))
+    except editor.EditError as error:
+        raise RpcError(str(error), "cleanup") from error
+    return result
+
+
+# ---- server -------------------------------------------------------------------------------
+
+def handle(line, send):
+    request_id = None
+    token = None
+    try:
+        request = json.loads(line)
+        request_id = request.get("id")
+        if isinstance(request_id, (dict, list)) or request_id is None:
+            raise ValueError("id must be a number, string or null")
+        function, heavy = METHODS[request["method"]]
+    except (ValueError, KeyError, AttributeError, TypeError) as error:
+        what = f"unknown method {error}" if isinstance(error, KeyError) else f"bad request: {error}"
+        send({"id": request_id if isinstance(request_id, (str, int, float, type(None))) else None,
+              "ok": False, "error": {"message": what, "code": "bad"}})
+        return
+
+    token = object()
+    cancel_event = threading.Event()
+    with CANCEL_LOCK:
+        CANCEL[token] = (request_id, cancel_event)
+
+    def emit(text):
+        if cancel_event.is_set():
+            raise Cancelled()
+        send({"event": "progress", "id": request_id, "line": text})
+
+    try:
+        if heavy:
+            with HEAVY:
+                result = function(request.get("params") or {}, emit)
+        else:
+            result = function(request.get("params") or {}, emit)
+        send({"id": request_id, "ok": True, "result": result})
+    except Cancelled:
+        send({"id": request_id, "ok": False,
+              "error": {"message": "cancelled", "code": "cancelled"}})
+    except RpcError as error:
+        send({"id": request_id, "ok": False,
+              "error": {"message": str(error), "code": error.code}})
+    except (core.CompanionError, catalog.CatalogError, editor.EditError, PathEscape) as error:
+        code = "bad" if isinstance(error, PathEscape) else "error"
+        send({"id": request_id, "ok": False, "error": {"message": str(error), "code": code}})
+    except Exception as error:  # never let one bad call kill the server
+        traceback.print_exc(file=sys.stderr)
+        send({"id": request_id, "ok": False,
+              "error": {"message": f"{type(error).__name__}: {error}", "code": "internal"}})
+    finally:
+        if token is not None:
+            with CANCEL_LOCK:
+                CANCEL.pop(token, None)
+
+
+def serve(stdin=None, stdout=None):
+    stdin = stdin or sys.stdin
+    out = stdout or os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", buffering=1)
+    if stdout is None:
+        sys.stdout = sys.stderr  # stray prints must not corrupt the protocol channel
+    lock = threading.Lock()
+
+    def send(message):
+        text = json.dumps(message, ensure_ascii=False)
+        with lock:
+            out.write(text + "\n")
+            out.flush()
+
+    send({"event": "ready", "version": __version__, "protocol": PROTOCOL})
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for line in stdin:
+            if not line.strip():
+                continue
+            if len(line) > MAX_LINE_BYTES:
+                send({"id": None, "ok": False,
+                      "error": {"message": "request too large", "code": "bad"}})
+                continue
+            pool.submit(handle, line, send)
+    return 0

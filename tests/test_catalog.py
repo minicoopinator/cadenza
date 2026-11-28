@@ -1,0 +1,108 @@
+from pathlib import Path
+
+from cadenza import catalog
+
+from make_test_library import build
+
+
+def fresh(monkeypatch, tmp_path, library):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    store = catalog.Catalog()
+    root = store.add_root(library, "Test library")
+    return store, root
+
+
+def test_first_scan_indexes_everything_and_second_scan_reuses(monkeypatch, tmp_path, library):
+    store, root = fresh(monkeypatch, tmp_path, library)
+    first = store.scan()
+    assert first["added"] == 12
+    assert first["parsed"] == 12
+    assert first["missing"] == 0
+    second = store.scan()
+    assert second["parsed"] == 0
+    assert second["reused"] == 12
+    assert store.stats()["tracks"] == 12
+
+
+def test_adding_two_files_only_parses_two(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    build(library / "New Artist" / "New Album", 2, tracks_per_album=100)
+    report = store.scan()
+    assert report["parsed"] == 2, report
+    assert report["reused"] == 12
+    assert store.stats()["tracks"] == 14
+
+
+def test_touching_one_file_only_parses_one(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    target = next(library.rglob("*.mp3"))
+    target.write_bytes(target.read_bytes())
+    report = store.scan()
+    assert report["parsed"] == 1
+    assert report["reused"] == 11
+
+
+def test_missing_files_are_marked_not_deleted(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    next(library.rglob("*.mp3")).unlink()
+    report = store.scan()
+    assert report["missing"] == 1
+    assert store.stats()["tracks"] == 11
+    assert store.stats()["files"] == 12
+
+
+def test_search_fts_and_pagination(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    assert store.has_fts
+    found = store.query({"q": "Song 001", "page_size": 5})
+    assert found["total"] == 1
+    assert found["items"][0]["title"] == "Song 001"
+    first = store.query({"page": 1, "page_size": 5, "sort": "title"})
+    second = store.query({"page": 2, "page_size": 5, "sort": "title"})
+    assert len(first["items"]) == 5
+    assert len(second["items"]) == 5
+    assert first["total"] == 12
+    assert first["has_more"]
+    assert second["has_more"]
+    third = store.query({"page": 3, "page_size": 5, "sort": "title"})
+    assert len(third["items"]) == 2 and not third["has_more"]
+    filtered = store.query({"artist": "Bea Brook"})
+    assert filtered["total"] == 4
+
+
+def test_refresh_paths_preserves_taste_signals(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    path = store.query({"page_size": 1})["items"][0]["path"]
+    store.feedback(path, played=True, liked=True, favorite=True, skipped=True)
+    assert store.refresh_paths([path])["refreshed"] == 1
+    track = store.query({"page_size": 1})["items"][0]
+    assert track["play_count"] == 1
+    assert track["skip_count"] == 1
+    assert track["liked"] == 1
+    assert track["favorite"] == 1
+
+
+def test_root_management_and_parser_version(monkeypatch, tmp_path, library):
+    store, root = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    assert root["path"] == str(library.resolve())
+    roots = store.list_roots()
+    assert len(roots) == 1 and roots[0]["tracks"] == 12
+    store.set_root_enabled(root["id"], False)
+    assert store.list_roots()[0]["enabled"] == 0
+    store.remove_root(root["id"])
+    assert store.stats()["roots"] == 0
+    assert store.stats()["tracks"] == 0
+
+
+def test_relative_paths_are_exposed(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    track = store.query({"page_size": 1})["items"][0]
+    assert not Path(track["relative"]).is_absolute()
+    assert (library / track["relative"]).is_file()

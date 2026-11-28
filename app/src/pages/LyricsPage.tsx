@@ -1,384 +1,193 @@
-import { Download, Mic2, Search, Undo2 } from "lucide-react";
+import { AudioLines, Download, RefreshCw, Save, Search, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import clsx from "clsx";
-import { AlbumGrid } from "../components/AlbumGrid";
-import { Button, ConfirmDialog, Empty, Glass, Chip, ViewToggle } from "../components/ui";
-import { VirtualTable, type Column, type RowGroup } from "../components/VirtualTable";
-import { albumRepresentatives, groupByAlbum } from "../lib/albums";
+import { VirtualTable, type Column } from "../components/VirtualTable";
+import { Button, Empty, Glass, formatDuration } from "../components/ui";
 import { core } from "../lib/core";
 import { useStore } from "../lib/store";
-import { useAlbumCovers } from "../lib/useAlbumCovers";
-import { useViewMode } from "../lib/view";
-import type { LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, TagRow } from "../lib/types";
+import type { LyricsInfo, LyricsMode, LyricsState, LrclibResult } from "../lib/types";
 
-const STATE_LABEL: Record<LyricsState, string> = { none: "—", embedded: "Embedded", lrc: ".lrc", both: "Both" };
-const MODES: { id: LyricsMode; label: string; hint: string }[] = [
-  { id: "both", label: "Both", hint: "Embedded in the file and as a .lrc next to it" },
-  { id: "embed", label: "Embedded", hint: "MP3, FLAC and M4A only" },
-  { id: "lrc", label: ".lrc file", hint: "Works for every format" },
-];
-
-const SELECTION_KEY = "__lyrics_selection__";
-
-interface ImportTarget {
-  key: string;
-  label: string;
-  rows: TagRow[];
+interface Row {
+  path: string;
+  state: LyricsState;
+  duration_ms: number | null;
+  title: string;
+  artist: string;
 }
 
+const STATE_LABELS: Record<LyricsState, string> = {
+  none: "—", embedded: "Embedded", lrc: ".lrc", both: "Both",
+};
+
 export function LyricsPage() {
-  const {
-    card, tagRows, tagsLoading, loadTags, invalidate, undoOperation, undoLastForCard,
-    startActivity, activityLog, setActivityRequest, finishActivity,
-  } = useStore();
-  const [states, setStates] = useState<Record<string, LyricsState>>({});
-  const [query, setQuery] = useState("");
-  const { view, setView, columns, cycleColumns } = useViewMode("lyrics-view");
+  const { roots, refreshStats, startActivity, appendLog, finishActivity } = useStore();
+  const root = roots[0] ?? null;
+  const [rows, setRows] = useState<Row[]>([]);
+  const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [info, setInfo] = useState<LyricsInfo | null>(null);
-  const [text, setText] = useState("");
-  const [orig, setOrig] = useState("");
+  const [draft, setDraft] = useState("");
   const [mode, setMode] = useState<LyricsMode>("both");
-  const [saving, setSaving] = useState(false);
-  const [fetching, setFetching] = useState(false);
-  const [confirmImport, setConfirmImport] = useState<ImportTarget | null>(null);
-  const [importing, setImporting] = useState<Set<string>>(new Set());
-  const [importProgress, setImportProgress] = useState("");
-  const [importRequest, setImportRequest] = useState<number | null>(null);
+  const [hit, setHit] = useState<LrclibResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
 
-  const reloadStates = () => card ? core.lyricsScan(card).then(setStates).catch((e) => toast.error((e as Error).message)) : undefined;
-  useEffect(() => { if (card) { loadTags().catch(() => {}); void reloadStates(); } }, [card]); // eslint-disable-line react-hooks/exhaustive-deps
+  const scan = useCallback(async () => {
+    if (!root) return;
+    setBusy(true);
+    try {
+      const states = await core.lyricsScan(root.path);
+      const page = await core.query({ page_size: 50000, sort: "path", root_id: root.id });
+      setRows(page.items.map((track) => ({
+        path: track.relative,
+        state: states[track.relative] ?? "none",
+        duration_ms: track.duration_ms,
+        title: track.title || track.relative.split("/").pop() || "",
+        artist: track.artist,
+      })));
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [root]);
 
-  const rows = useMemo(() => {
-    const q = query.toLowerCase().trim();
-    const all = tagRows ?? [];
-    return q ? all.filter((r) => `${r.path} ${Object.values(r.tags).join(" ")}`.toLowerCase().includes(q)) : all;
-  }, [tagRows, query]);
+  useEffect(() => { void scan(); }, [scan, revision]);
 
-  const albumGroups = useMemo(() => groupByAlbum(rows), [rows]);
-  const representatives = useMemo(() => albumRepresentatives(albumGroups), [albumGroups]);
-  const covers = useAlbumCovers(card, representatives, view === "grid");
-  const groups = useMemo<RowGroup<TagRow>[]>(() => albumGroups.map((group) => {
-    const withLyrics = group.tracks.filter((row) => {
-      const state = states[row.path];
-      return state !== undefined && state !== "none";
-    }).length;
-    return {
-      key: group.key,
-      label: <span className="block truncate">{group.album}<span className="ml-2 font-normal text-muted">{group.artist}</span></span>,
-      meta: <span className={clsx(withLyrics === group.tracks.length ? "text-good" : "text-muted")}>{withLyrics} with lyrics</span>,
-      rows: group.tracks,
-    };
-  }), [albumGroups, states]);
-
-  const selectedRows = useMemo(() => (tagRows ?? []).filter((row) => selected.has(row.path)), [tagRows, selected]);
-  const selectedAlbumCount = useMemo(() => groupByAlbum(selectedRows).length, [selectedRows]);
-  const selectionTarget = useMemo<ImportTarget | null>(() => selectedRows.length ? {
-    key: SELECTION_KEY,
-    label: `${selectedRows.length} selected track${selectedRows.length === 1 ? "" : "s"}`,
-    rows: selectedRows,
-  } : null, [selectedRows]);
-
-  const one = selected.size === 1 ? [...selected][0] : null;
   useEffect(() => {
-    setInfo(null); setText(""); setOrig("");
-    if (!one) return;
-    let alive = true;
-    core.lyricsRead(card, one).then((r) => {
-      if (!alive) return;
-      const start = r.sidecar || r.embedded;
-      setInfo(r); setText(start); setOrig(start);
-      setMode(r.has_sidecar && !r.embedded ? "lrc" : "both");
-    }).catch((e) => toast.error((e as Error).message));
-    return () => { alive = false; };
-  }, [one, card]);
+    setInfo(null);
+    setDraft("");
+    setHit(null);
+    if (!root || selected.size !== 1) return;
+    const path = [...selected][0];
+    void core.lyricsRead(root.path, path).then((result) => {
+      setInfo(result);
+      setDraft(result.embedded || result.sidecar || "");
+    }).catch((error) => toast.error((error as Error).message));
+  }, [root, selected]);
 
-  const dirty = text !== orig;
-  const synced = /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/.test(text);
-  const lines = text ? text.split("\n").length : 0;
+  const shown = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter((row) => `${row.title} ${row.artist} ${row.path}`.toLowerCase().includes(needle));
+  }, [rows, filter]);
 
-  const undo = async (operation?: string) => {
+  const columns = useMemo<Column<Row>[]>(() => [
+    { key: "title", header: "Title", width: "2fr", render: (row) => row.title },
+    { key: "artist", header: "Artist", width: "1.4fr", render: (row) => row.artist },
+    { key: "state", header: "Lyrics", width: "90px", render: (row) => STATE_LABELS[row.state] },
+    { key: "duration", header: "Time", width: "70px", align: "right", render: (row) => formatDuration(row.duration_ms ?? 0) },
+  ], []);
+
+  const save = async () => {
+    if (!root || selected.size !== 1) return;
+    const path = [...selected][0];
     try {
-      const restored = operation ? await undoOperation(operation) : await undoLastForCard();
-      toast.success(`Restored ${restored} file${restored === 1 ? "" : "s"}`);
-      invalidate(); await loadTags(true); await reloadStates(); if (one) setSelected(new Set([one]));
-    } catch (e) { toast.error((e as Error).message); }
-  };
-
-  const run = async (changes: Record<string, string>, what: string) => {
-    setSaving(true);
-    try {
-      const r = await core.lyricsApply(card, changes, mode);
-      const skipped = Object.keys(r.skipped).length;
-      const detail = `${r.changed.length} track${r.changed.length === 1 ? "" : "s"} · skipped ${skipped}`;
-      const activity = startActivity(what, { detail, card });
-      finishActivity(activity, "done", { operation: r.operation, detail });
-      toast.success(`${what}: ${r.changed.length} track${r.changed.length === 1 ? "" : "s"}`, {
-        description: skipped ? `${skipped} skipped — ${Object.values(r.skipped)[0]}` : "Backed up first. Lyrics don't affect Build.",
-        action: { label: "Undo", onClick: () => void undo(r.operation) },
-      });
-      invalidate(); await loadTags(true); await reloadStates();
-      if (one) setOrig(changes[one] ?? "");
-    } catch (e) { toast.error((e as Error).message); } finally { setSaving(false); }
-  };
-
-  const fetchOnline = async () => {
-    if (!card || !one) return;
-    setFetching(true);
-    try {
-      const r = await core.lyricsFetch(card, one);
-      if (!r.found) {
-        toast.info("No lyrics found on LRCLIB", { description: `${r.artist ? `${r.artist} — ` : ""}${r.track}` });
-        return;
-      }
-      if (r.instrumental) {
-        toast.info("LRCLIB marks this track as instrumental");
-      }
-      const next = r.synced || r.plain;
-      if (!next) {
-        toast.info("LRCLIB entry has no lyrics text");
-        return;
-      }
-      setText(next);
-      toast.success(r.synced ? "Fetched synced lyrics from LRCLIB" : "Fetched plain lyrics from LRCLIB", {
-        description: `${r.artist} — ${r.track}. Review and click Save lyrics.`,
-      });
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setFetching(false);
+      const result = await core.lyricsApply(root.path, { [path]: draft }, mode);
+      toast.success(result.changed.length ? "Lyrics saved" : `Not saved: ${Object.values(result.skipped)[0] ?? "unsupported"}`);
+      setRevision((value) => value + 1);
+      void refreshStats();
+    } catch (error) {
+      toast.error((error as Error).message);
     }
   };
 
-  const runImport = async (target: ImportTarget) => {
-    if (!card || !target.rows.length) return;
-    setConfirmImport(null);
-    setImporting((current) => new Set(current).add(target.key));
-    setImportProgress(`Looking up ${target.rows.length} track${target.rows.length === 1 ? "" : "s"}…`);
-    const activity = startActivity("Import lyrics", { detail: target.label, card });
+  const fetch = async () => {
+    if (!root || selected.size !== 1) return;
+    setBusy(true);
     try {
-      const tracks: LyricsImportTrack[] = target.rows.map((row) => ({
-        path: row.path, title: row.tags.title,
-        artist: row.tags.artist || row.tags.albumartist, album: row.tags.album,
-      }));
-      const report = await core.lyricsImportAlbum(card, tracks, mode,
-        (line) => { setImportProgress(line); activityLog(activity, line); },
-        (id) => { setImportRequest(id); setActivityRequest(activity, id); });
-      const details = [
-        report.applied ? `${report.applied} saved` : "",
-        report.missing.length ? `${report.missing.length} not found` : "",
-        Object.keys(report.skipped).length ? `${Object.keys(report.skipped).length} skipped` : "",
-        report.instrumental ? `${report.instrumental} instrumental` : "",
-      ].filter(Boolean).join(", ");
-      finishActivity(activity, "done", {
-        detail: details || `${report.applied} saved`,
-        ...(report.operation ? { operation: report.operation } : {}),
-      });
-      if (report.applied) {
-        toast.success(`Imported lyrics for ${target.label}`, {
-          description: `${details || `${report.applied} saved`}. Backed up first.`,
-          ...(report.operation ? { action: { label: "Undo", onClick: () => void undo(report.operation!) } } : {}),
-        });
-        invalidate(); await loadTags(true); await reloadStates();
-      } else {
-        toast.info("No lyrics imported", { description: details || "LRCLIB had no usable matches." });
-      }
-    } catch (e) {
-      const cancelled = (e as { code?: string }).code === "cancelled";
-      finishActivity(activity, cancelled ? "cancelled" : "error", { detail: (e as Error).message });
-      if (cancelled) toast.info("Lyrics import cancelled");
-      else toast.error((e as Error).message);
+      setHit(await core.lyricsFetch(root.path, [...selected][0]));
+    } catch (error) {
+      toast.error((error as Error).message);
     } finally {
-      setImporting((current) => { const next = new Set(current); next.delete(target.key); return next; });
-      setImportRequest(null); setImportProgress("");
+      setBusy(false);
     }
   };
 
-  const toggleGroup = (key: string) => setCollapsed((current) => {
-    const next = new Set(current);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    return next;
-  });
-
-  const cancelImport = async () => {
-    if (importRequest === null) return;
-    try { await core.cancel(importRequest); }
-    catch (e) { toast.error((e as Error).message); }
+  const importMissing = async () => {
+    if (!root) return;
+    const missing = rows.filter((row) => row.state === "none");
+    if (!missing.length) { toast.info("No tracks are missing lyrics"); return; }
+    const id = startActivity({ title: "Importing lyrics", detail: `${missing.length} track(s) from LRCLIB`, root: root.path });
+    try {
+      const report = await core.lyricsImportAlbum(
+        root.path,
+        missing.map((row) => ({ path: row.path, title: row.title, artist: row.artist })),
+        mode,
+        { onProgress: (line) => appendLog(id, line) },
+      );
+      finishActivity(id, "done", report.operation ?? undefined);
+      setRevision((value) => value + 1);
+      void refreshStats();
+      toast.success(`Applied ${report.applied}, no match ${report.missing.length}, failed ${Object.keys(report.failed).length}`);
+    } catch (error) {
+      appendLog(id, (error as Error).message);
+      finishActivity(id, "error");
+      toast.error((error as Error).message);
+    }
   };
 
-  const importButton = useCallback((target: ImportTarget) => {
-    const busy = importing.has(target.key);
-    const otherBusy = importing.size > 0 && !busy;
-    return (
-      <div className="flex shrink-0 items-center gap-1">
-        {busy && importRequest !== null && (
-          <Button size="sm" variant="subtle" onClick={(e) => { e.stopPropagation(); void cancelImport(); }}>Cancel</Button>
-        )}
-        <Button size="sm" variant="subtle" loading={busy} disabled={otherBusy}
-          icon={!busy ? <Download className="size-3.5" /> : undefined}
-          title="Look up lyrics for every track on this album at LRCLIB"
-          onClick={(e) => { e.stopPropagation(); setConfirmImport(target); }}>
-          {busy ? "Importing lyrics…" : "Import lyrics"}
-        </Button>
-      </div>
-    );
-  }, [importing, importRequest, cancelImport]);
-
-  const renderGroup = useCallback((group: RowGroup<TagRow>) => importButton({
-    key: group.key,
-    label: group.rows[0]?.tags.album || "this album",
-    rows: group.rows,
-  }), [importButton]);
-
-  const gridAlbums = useMemo(() => albumGroups.map((group) => {
-    const withLyrics = group.tracks.filter((row) => {
-      const state = states[row.path];
-      return state !== undefined && state !== "none";
-    }).length;
-    const target: ImportTarget = { key: group.key, label: group.album, rows: group.tracks };
-    return {
-      key: group.key,
-      title: group.album,
-      subtitle: group.artist,
-      tracks: group.tracks,
-      cover: covers[group.tracks[0]?.path ?? ""] ?? null,
-      badge: <span className={clsx(withLyrics === group.tracks.length ? "text-good" : "text-muted")}>
-        {withLyrics}/{group.tracks.length} with lyrics
-      </span>,
-      actions: importButton(target),
-    };
-  }), [albumGroups, states, covers, importButton]);
-
-  const cols: Column<TagRow>[] = [
-    { key: "n", header: "#", width: "52px", render: (r) => {
-      const disc = r.tags.discnumber && r.tags.discnumber !== "1" ? `${r.tags.discnumber}.` : "";
-      return <span className="tabular-nums text-faint">{disc}{r.tags.tracknumber || "—"}</span>;
-    } },
-    { key: "t", header: "Title", width: "2fr", render: (r) => <span className="font-medium">{r.tags.title || r.path.split("/").pop()}</span> },
-    { key: "a", header: "Artist", width: "1.3fr", render: (r) => <span className="text-muted">{r.tags.artist}</span> },
-    { key: "l", header: "Lyrics", width: "90px", render: (r) => {
-      const s = states[r.path] ?? "none";
-      return <span className={clsx("text-[12px]", s === "none" ? "text-faint" : "text-good")}>{STATE_LABEL[s]}</span>;
-    } },
-  ];
+  if (!root) {
+    return <Glass className="grid h-full place-items-center"><Empty icon={<AudioLines className="size-6" />}
+      title="Add a library folder first" hint="Scan a folder on the Library page, then manage its lyrics here." /></Glass>;
+  }
 
   return (
-    <div className="flex h-full min-h-0 gap-4">
-      <Glass className="flex min-w-0 flex-1 flex-col p-5">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h1 className="text-[22px] font-semibold">Lyrics</h1>
-          <div className="flex items-center gap-3">
-            <span className="text-[12px] text-muted">{tagRows ? `${Object.values(states).filter((s) => s !== "none").length.toLocaleString()} of ${tagRows.length.toLocaleString()} have lyrics` : ""}</span>
-            <ViewToggle value={view} columns={columns} onChange={setView} onCycleColumns={cycleColumns} />
+    <Glass className="flex h-full flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div>
+          <h1 className="flex items-center gap-2 text-[18px] font-semibold"><AudioLines className="size-5 text-accent-hi" />Lyrics</h1>
+          <p className="text-[12px] text-muted">Embedded text, .lrc sidecars, and opt-in LRCLIB lookup</p>
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
+            <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter tracks…" aria-label="Filter tracks"
+              className="w-[210px] rounded-xl border border-white/10 bg-white/[.05] py-2 pl-8 pr-3 text-[12.5px] outline-none placeholder:text-faint focus:border-accent-hi/60" />
           </div>
+          <Button icon={<RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />} onClick={() => setRevision((value) => value + 1)}>Refresh</Button>
+          <Button variant="primary" icon={<Download className="size-4" />} disabled={busy} onClick={() => void importMissing()}>Import missing</Button>
         </div>
-        <div className="relative mb-3">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
-          <input className="input !pl-9" placeholder="Search title, artist, album or path" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-        {importProgress && <div className="mb-2 truncate rounded-lg bg-white/[.04] px-3 py-1.5 text-[11.5px] text-muted">{importProgress}</div>}
-        {!card ? <Empty icon={<Mic2 className="size-6" />} title="Choose a card first" hint="Pick your SD card above to edit lyrics." /> :
-          tagsLoading && !tagRows ? <div className="flex flex-col gap-2">{Array.from({ length: 9 }, (_, i) => <div key={i} className="skeleton h-9" />)}</div> :
-            view === "list" ? (
-              <VirtualTable rows={rows} columns={cols} rowId={(r) => r.path} selected={selected} onSelect={setSelected}
-                groups={groups} collapsed={collapsed} onToggleGroup={toggleGroup} renderGroup={renderGroup}
-                empty={<Empty icon={<Mic2 className="size-6" />} title="No music found" />} />
-            ) : (
-              <AlbumGrid
-                albums={gridAlbums}
-                columns={columns}
-                getPath={(r) => r.path}
-                selected={selected}
-                onSelect={setSelected}
-                renderTrack={(r) => (
-                  <>
-                    <span className="font-medium">{r.tags.title || r.path.split("/").pop()}</span>
-                    {r.tags.tracknumber && <span className="ml-1.5 tabular-nums text-faint">#{r.tags.tracknumber}</span>}
-                  </>
-                )}
-                renderTrackMeta={(r) => {
-                  const state = states[r.path] ?? "none";
-                  return <span className={clsx("shrink-0 text-[11px]", state === "none" ? "text-faint" : "text-good")}>{STATE_LABEL[state]}</span>;
-                }}
-                empty={<Empty icon={<Mic2 className="size-6" />} title="No music found" />}
-              />
-            )}
-        <div className="mt-3 text-[12px] text-faint">
-          Click <strong>+</strong> on an album to select it (or several), then use <strong>Import lyrics</strong> in the sidebar.
-          The player doesn't display lyrics yet — they're stored in standard places so they'll show up once it can.
-        </div>
-      </Glass>
+      </div>
 
-      <Glass className="flex w-[440px] shrink-0 flex-col">
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-[15px] font-semibold">{one ? (info ? "Lyrics" : "Loading…") : selected.size > 1 ? "Import lyrics" : "Edit lyrics"}</h2>
-            <div className="flex items-center gap-2">
-              {one && info && (
-                <Button size="sm" variant="subtle" loading={fetching} icon={<Download className="size-3.5" />} onClick={() => void fetchOnline()}>
-                  Fetch LRCLIB
-                </Button>
-              )}
-              <span className="text-[12px] text-muted">{selected.size === 0 ? "Select a track" : selected.size > 1 ? `${selected.size} tracks · ${selectedAlbumCount} album${selectedAlbumCount === 1 ? "" : "s"}` : `${lines} line${lines === 1 ? "" : "s"}`}</span>
-            </div>
+      <div className="flex min-h-0 flex-1 gap-3">
+        <div className="flex min-w-0 flex-1 flex-col rounded-xl border border-white/[.08]">
+          <VirtualTable rows={shown} columns={columns} rowId={(row) => row.path} selected={selected} onSelect={setSelected}
+            empty={<Empty icon={<Search className="size-6" />} title="No tracks" hint={busy ? "Reading lyrics…" : "Scan your library first."} />} />
+        </div>
+
+        <div className="scroll flex w-[360px] shrink-0 flex-col gap-2 overflow-y-auto rounded-xl border border-white/[.08] bg-white/[.025] p-3">
+          <div className="text-[13px] font-semibold">{selected.size === 1 ? [...selected][0] : "Select one track"}</div>
+          {info && <div className="flex flex-wrap gap-1.5 text-[11px] text-muted">
+            <span className="rounded-md bg-white/[.07] px-1.5 py-0.5">{info.embedded ? "embedded" : "no embedded"}</span>
+            <span className="rounded-md bg-white/[.07] px-1.5 py-0.5">{info.has_sidecar ? ".lrc" : "no .lrc"}</span>
+            {info.synced && <span className="rounded-md bg-white/[.07] px-1.5 py-0.5">synced</span>}
+          </div>}
+          <textarea value={draft} disabled={selected.size !== 1} onChange={(event) => setDraft(event.target.value)}
+            placeholder="Paste plain or synced [00:12.40] lyrics here…" aria-label="Lyrics text"
+            className="min-h-[260px] w-full flex-1 resize-none rounded-xl border border-white/10 bg-white/[.05] p-2.5 font-mono text-[12px] leading-relaxed outline-none placeholder:text-faint focus:border-accent-hi/60 disabled:opacity-40" />
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-muted">Save as</span>
+            <select value={mode} onChange={(event) => setMode(event.target.value as LyricsMode)} aria-label="Lyrics save mode"
+              className="cursor-pointer rounded-lg border border-white/10 bg-white/[.05] px-2 py-1 text-[12px]">
+              <option value="both">Both</option><option value="embed">Embedded</option><option value="lrc">.lrc file</option>
+            </select>
+            <Button size="sm" variant="primary" disabled={selected.size !== 1} icon={<Save className="size-3.5" />} onClick={() => void save()}>Save</Button>
+            <Button size="sm" disabled={selected.size !== 1 || busy} icon={<Sparkles className="size-3.5" />} onClick={() => void fetch()}>Fetch</Button>
           </div>
-          {selected.size > 1 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-4 px-1 text-center text-[13px] text-muted">
-              <div>
-                <p className="font-medium text-text">Bulk import lyrics</p>
-                <p className="mt-1">
-                  {selected.size} track{selected.size === 1 ? "" : "s"} from {selectedAlbumCount} album{selectedAlbumCount === 1 ? "" : "s"} selected.
-                  Look them all up on LRCLIB and save the matches in one undoable operation.
-                </p>
-              </div>
-              {selectionTarget && (importing.has(SELECTION_KEY) && importRequest !== null ? (
-                <Button variant="subtle" onClick={() => void cancelImport()}>Cancel import</Button>
-              ) : (
-                <Button variant="primary" icon={<Download className="size-4" />} disabled={importing.size > 0}
-                  onClick={() => setConfirmImport(selectionTarget)}>
-                  Import lyrics for {selected.size} tracks
-                </Button>
-              ))}
-              <p className="max-w-[330px] text-[11.5px] text-faint">
-                Uses the current save mode (<strong>{MODES.find((m) => m.id === mode)?.label}</strong>).
-                Track metadata is sent to lrclib.net. Existing lyrics are backed up and can be undone.
-              </p>
+          {hit && (
+            <div className="sunken rounded-xl border p-2.5">
+              <div className="text-[12px] font-semibold">{hit.track} — {hit.artist}</div>
+              <div className="mt-0.5 text-[11px] text-muted">{hit.found ? (hit.instrumental ? "Instrumental" : `${hit.synced ? "synced" : "plain"} lyrics found`) : "No match"}</div>
+              {(hit.synced || hit.plain) && <div className="mt-2 flex gap-2">
+                {hit.synced && <Button size="sm" onClick={() => setDraft(hit.synced)}>Use synced</Button>}
+                {hit.plain && <Button size="sm" onClick={() => setDraft(hit.plain)}>Use plain</Button>}
+              </div>}
             </div>
-          ) : (
-            <>
-              <textarea
-                className="input scroll min-h-0 flex-1 resize-none font-mono !text-[12.5px] leading-relaxed" spellCheck={false}
-                disabled={!one || !info} value={text} onChange={(e) => setText(e.target.value)}
-                placeholder={one ? "Paste plain or synced (.lrc) lyrics here…\n\n[00:12.40] First line\n[00:16.80] Second line" : ""}
-              />
-              <div className="flex flex-wrap gap-2">
-                {info && <Chip label="Format" value={text ? (synced ? "Synced (LRC)" : "Plain text") : "None"} tone={synced ? "good" : undefined} />}
-                {info?.has_sidecar && <Chip label="File" value=".lrc present" />}
-                {info?.embedded && <Chip label="Tag" value="embedded" />}
-              </div>
-              <div className="flex gap-1.5 rounded-xl bg-white/[.04] p-1" role="radiogroup" aria-label="Where to save">
-                {MODES.map((m) => (
-                  <button key={m.id} role="radio" aria-checked={mode === m.id} title={m.hint} onClick={() => setMode(m.id)}
-                    className={clsx("flex-1 cursor-pointer rounded-lg px-2 py-1.5 text-[12.5px] transition", mode === m.id ? "bg-accent/30 text-text" : "text-muted hover:text-text")}>
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </>
           )}
+          <p className="text-[11px] leading-relaxed text-faint">Lookups send track metadata to lrclib.net. Nothing is written until you save.</p>
         </div>
-        <div className="flex gap-2.5 border-t border-white/[.08] p-4">
-          <Button className="flex-1" variant="primary" size="lg" loading={saving} disabled={!one || !info || !dirty} onClick={() => void run({ [one!]: text }, "Saved lyrics")}>Save lyrics</Button>
-          <Button size="lg" icon={<Undo2 className="size-4" />} onClick={() => void undo()}>Undo</Button>
-        </div>
-      </Glass>
-
-      <ConfirmDialog open={confirmImport !== null} onOpenChange={(open) => { if (!open) setConfirmImport(null); }} confirm="Import lyrics"
-        title={`Import lyrics for ${confirmImport?.label ?? "these tracks"}?`}
-        body={<>Looks up all {confirmImport?.rows.length ?? 0} tracks on LRCLIB and saves synced or plain lyrics using the current mode (<strong>{MODES.find((m) => m.id === mode)?.label}</strong>). Track metadata is sent to lrclib.net. Existing lyrics are replaced, but originals are backed up and can be undone.</>}
-        onConfirm={() => { if (confirmImport) void runImport(confirmImport); }} />
-    </div>
+      </div>
+    </Glass>
   );
 }

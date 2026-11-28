@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { core, type CoverResizeOptions, type CoverSource } from "./core";
-import type { CoverPreview } from "./types";
+import { core } from "./core";
+import type { CoverPreview, CoverResizeOptions, CoverSource } from "./types";
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|bmp|gif)$/i;
 const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

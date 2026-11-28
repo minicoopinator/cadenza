@@ -1,6 +1,6 @@
 [project]
-name = "neopod-companion"
-version = "0.2.0"
+name = "cadenza"
+version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = ["pillow", "mutagen"]
 license = {text = "GPL-3.0-or-later"}
@@ -9,4 +9,4 @@ license = {text = "GPL-3.0-or-later"}
 addopts = "-rs"
 
 [project.scripts]
-neopod-companion = "neopod_companion.cli:main"
+cadenza = "cadenza.cli:main"
