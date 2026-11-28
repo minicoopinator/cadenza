@@ -474,7 +474,7 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
 
 ### Benchmark log
 
-- **Full USB library** (`/run/media/mat/500GB/Albums`, 47,069 MP3 files, ~335 GB): the first
+- **Full USB library** (`/run/media/mat/500GB/Albums`, 48,178 MP3 files, ~335 GB): the first
   full scan ran for the whole 1,800 s tool window and was terminated before it finished. At that
   point the catalog had one root and zero files because a scan committed only after walking the
   entire root. `catalog.SCAN_COMMIT_BATCH` now commits every 500 files so long scans leave
@@ -507,7 +507,7 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
   TXXX/native frames, Vorbis and MP4 `trkn`/`disk` pairs, freeform atoms, `tag_values` storage and
   the `field_registry` / `tags_read` / `album_detail` / `edits_preview` RPCs.
 - **Real-library UI testing** (2026-11-28): the catalog root is the user's music drive at
-  `/run/media/mat/500GB/Albums` (47,069 MP3 files, ~335 GB) rather than generated mock files. The
+  `/run/media/mat/500GB/Albums` (48,178 MP3 files, ~335 GB) rather than generated mock files. The
   Library workspace uses a single left column (app navigation only) at every width: roots, view
   tabs and quick filters live in the workspace toolbar, so the desktop app and the narrower
   OpenCode browser render the same layout.
@@ -1516,8 +1516,8 @@ features.
 | 4 | M3 — Hygiene | core done |
 | 5 | M4 — Player + taste | done |
 | 6 | M8 — Local MCP server | done |
-| 7 | M5 — Artist/album/track profiles + provenance | **next** |
-| 8 | M7 — Genius-style curation | queued |
+| 7 | M5 — Artist/album/track profiles + provenance | done |
+| 8 | M7 — Genius-style curation | **next** |
 | 9 | M6 — Knowledge graph + Music Map | queued |
 | 10 | M9 — MCP client + agent workflows | queued |
 | 11 | M10 — Hardening and release | queued |
@@ -1546,7 +1546,7 @@ Acceptance:
 - Changed files are parsed once; unchanged files are reused; missing files are marked, not deleted.
 - Query stays responsive during large scans and no firmware `.echo` paths remain in the runtime.
 
-**Status (2026-11-28):** landed with the real 47,069-file `/run/media/mat/500GB/Albums` library as
+**Status (2026-11-28):** landed with the real 48,178-file `/run/media/mat/500GB/Albums` library as
 the UI fixture. The synthetic 100k-track benchmark harness is deferred to M11.
 
 ---
@@ -1615,7 +1615,7 @@ authorization; approved writes go through the same backup/undo path as UI writes
 
 ---
 
-### M5 — Artist/album/track profiles + provenance (next)
+### M5 — Artist/album/track profiles + provenance (done)
 
 Deliverables:
 
@@ -1632,13 +1632,16 @@ Acceptance:
 - Profiles work from cache offline.
 - No web lyrics or external facts are copied into tags automatically.
 
-**Status (2026-11-28):** Inspector Artist/Album panels and cached MusicBrainz/Wikipedia/Wikidata
-artist facts with provenance are in place; standalone pages, correction suggestions and full
-attribution remain open. This is the next milestone.
+**Status (2026-11-28):** landed. Standalone artist/album/track pages open from grouped cards and the
+Inspector. They combine local catalog facts with cache-only external provenance (source, URL,
+licence, attribution, fetched time), local notes, library-only missing releases, related artists,
+top tracks and health summaries. Artist-name corrections are grey-listed to the writable `artist`
+and `albumartist` fields, shown only after `edits_preview`, and applied through the normal
+backup/undo path. No lookup writes tags automatically.
 
 ---
 
-### M7 — Genius-style curation (queued)
+### M7 — Genius-style curation (next)
 
 Deliverables:
 
@@ -1699,7 +1702,6 @@ writes or uncited external facts.
 - Synthetic 100k-track benchmark harness.
 - Freeze the chart/hotness source policy (open decision 6).
 - Portable catalog backup/restore format (open decision 9).
-- Full attribution UX and artist-page image credits (open decision 10).
 - Optional Last.fm/Discogs/AcoustID adapters; audio analysis stays off by default.
 
 ## 21. Testing strategy

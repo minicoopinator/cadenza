@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (__version__, ai_art, catalog, cleanup, core, editor, fields, lyrics,
-               mcp_server, playlists, playerctl, pristine, replaygain)
+               mcp_server, playlists, playerctl, pristine, profiles, replaygain)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -203,6 +203,43 @@ def album_detail(params, emit):
     if not params.get("album"):
         raise RpcError("choose an album first", "catalog")
     return catalog.Catalog().album_detail(params.get("artist"), params["album"], params)
+
+
+@method()
+def artist_profile(params, emit):
+    """Local-first artist page with cache-only external facts."""
+    if not params.get("artist"):
+        raise RpcError("choose an artist first", "catalog")
+    return profiles.artist_profile(params["artist"], params)
+
+
+@method()
+def album_profile(params, emit):
+    if not params.get("album"):
+        raise RpcError("choose an album first", "catalog")
+    return profiles.album_profile(params.get("artist", ""), params["album"], params)
+
+
+@method()
+def track_profile(params, emit):
+    if not params.get("path"):
+        raise RpcError("choose a track first", "catalog")
+    result = profiles.track_profile(params["path"], params)
+    if result is None:
+        raise RpcError("track is not in the catalog", "catalog")
+    return result
+
+
+@method()
+def profile_note_set(params, emit):
+    """Save a local-only note; never writes tags or external services."""
+    kind = params.get("kind")
+    if kind not in profiles.NOTE_KINDS:
+        raise RpcError(f"unknown profile kind: {kind}", "bad")
+    key = str(params.get("key") or "").strip()
+    if not key:
+        raise RpcError("profile note needs a key", "bad")
+    return catalog.Catalog().set_profile_note(kind, key, params.get("note", ""))
 
 
 @method()

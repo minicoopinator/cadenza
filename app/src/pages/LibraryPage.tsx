@@ -91,7 +91,7 @@ export function LibraryPage() {
   const {
     roots, stats, refreshRoots, refreshStats, startActivity, appendLog, finishActivity,
     setQueue, rootId, setRootId, libraryKind, setLibraryKind, selection, selectionTracks,
-    setSelection, clearSelection, syncSelection, setInspectorTab,
+    setSelection, clearSelection, syncSelection, setInspectorTab, openProfile,
   } = useStore();
   const cards = useViewMode("cadenza-library-cards");
   const [view, setView] = useState<View>("tracks");
@@ -699,6 +699,9 @@ export function LibraryPage() {
                   if (group) void selectGroup(group, view);
                 }}
                 onActivate={(group) => void queueGroup(group, view)}
+                onProfile={(group) => openProfile(view === "albums"
+                  ? { kind: "album", name: group.name, artist: group.artist }
+                  : { kind: "artist", name: group.name })}
                 onMetadata={view === "albums" ? (group) => void inspectGroup(group, "albums") : undefined} />
             ) : (
               <GroupList groups={groups} kind={view}
@@ -708,6 +711,9 @@ export function LibraryPage() {
                   if (group) void selectGroup(group, view);
                 }}
                 onActivate={(group) => void queueGroup(group, view)}
+                onProfile={(group) => openProfile(view === "albums"
+                  ? { kind: "album", name: group.name, artist: group.artist }
+                  : { kind: "artist", name: group.name })}
                 onMetadata={view === "albums" ? (group) => void inspectGroup(group, "albums") : undefined} />
             )}
           </div>
@@ -726,6 +732,7 @@ export function LibraryPage() {
                     if (group) void inspectGroup(group, "albums");
                   }}
                   onActivate={(group) => void queueGroup(group, "albums")}
+                  onProfile={(group) => openProfile({ kind: "album", name: group.name, artist: group.artist })}
                   onMetadata={(group) => void inspectGroup(group, "albums")} />
               </div>
             </section>

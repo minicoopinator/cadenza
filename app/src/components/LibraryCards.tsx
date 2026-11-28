@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Disc3, Heart, Play, Sparkles, Star, UserRound } from "lucide-react";
+import { Disc3, ExternalLink, Heart, Play, Sparkles, Star, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTrackCovers } from "../lib/covers";
 import type { LibraryGroup, PlayableTrack } from "../lib/types";
@@ -67,7 +67,7 @@ function useGroupCovers(groups: LibraryGroup[], kind: "artists" | "albums") {
   return useTrackCovers(tracks);
 }
 
-export function GroupGrid({ groups, kind, columns, selected, onSelect, onActivate, onMetadata }: {
+export function GroupGrid({ groups, kind, columns, selected, onSelect, onActivate, onMetadata, onProfile }: {
   groups: LibraryGroup[];
   kind: "artists" | "albums";
   columns: 3 | 4;
@@ -75,6 +75,7 @@ export function GroupGrid({ groups, kind, columns, selected, onSelect, onActivat
   onSelect: (name: string) => void;
   onActivate: (group: LibraryGroup) => void;
   onMetadata?: (group: LibraryGroup) => void;
+  onProfile?: (group: LibraryGroup) => void;
 }) {
   const covers = useGroupCovers(groups, kind);
   return (
@@ -111,6 +112,14 @@ export function GroupGrid({ groups, kind, columns, selected, onSelect, onActivat
                   <span>{group.track_count} tracks</span>
                   {group.play_count > 0 && <span>· {group.play_count} plays</span>}
                   <span className="ml-auto">{formatWhen(group.added_ns)}</span>
+                  {onProfile && (
+                    <button type="button" aria-label={`Open ${kind === "albums" ? "album" : "artist"} profile for ${group.name}`}
+                      title="Open full profile"
+                      onClick={(event) => { event.stopPropagation(); onProfile(group); }}
+                      className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-faint transition hover:bg-white/10 hover:text-accent-hi">
+                      <ExternalLink className="size-3.5" />
+                    </button>
+                  )}
                 </div>
                 {onMetadata && kind === "albums" && (
                   <button type="button" onClick={(event) => { event.stopPropagation(); onMetadata(group); }}
@@ -130,13 +139,14 @@ export function GroupGrid({ groups, kind, columns, selected, onSelect, onActivat
   );
 }
 
-export function GroupList({ groups, kind, selected, onSelect, onActivate, onMetadata }: {
+export function GroupList({ groups, kind, selected, onSelect, onActivate, onMetadata, onProfile }: {
   groups: LibraryGroup[];
   kind: "artists" | "albums";
   selected: Set<string>;
   onSelect: (name: string) => void;
   onActivate: (group: LibraryGroup) => void;
   onMetadata?: (group: LibraryGroup) => void;
+  onProfile?: (group: LibraryGroup) => void;
 }) {
   const covers = useGroupCovers(groups, kind);
   return (
@@ -162,6 +172,14 @@ export function GroupList({ groups, kind, selected, onSelect, onActivate, onMeta
                 )}
               </div>
               <span className="truncate font-medium" title={group.name}>{group.name}</span>
+              {onProfile && (
+                <button type="button" aria-label={`Open ${kind === "albums" ? "album" : "artist"} profile for ${group.name}`}
+                  title="Open full profile"
+                  onClick={(event) => { event.stopPropagation(); onProfile(group); }}
+                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-faint transition hover:bg-white/10 hover:text-accent-hi">
+                  <ExternalLink className="size-3.5" />
+                </button>
+              )}
               {onMetadata && kind === "albums" && (
                 <button type="button" aria-label={`Fetch info for ${group.name}`}
                   onClick={(event) => { event.stopPropagation(); onMetadata(group); }}

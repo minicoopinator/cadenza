@@ -182,6 +182,14 @@ CREATE TABLE IF NOT EXISTS metadata_images (
     fetched_ns INTEGER NOT NULL,
     UNIQUE(entity_type, entity_key, source_id, url)
 );
+-- Local-only profile notes. Never written to music files or external services.
+CREATE TABLE IF NOT EXISTS profile_notes (
+    entity_type TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    updated_ns INTEGER NOT NULL,
+    PRIMARY KEY(entity_type, entity_key)
+);
 """
 
 
@@ -1006,6 +1014,39 @@ class Catalog:
         except ValueError:
             item["relative"] = Path(item["path"]).name
         return item
+
+    def track_by_path(self, path):
+        """One catalog track by its resolved absolute path, or ``None``."""
+        return self.track_by_file_id(self._file_id_for_path(path))
+
+    def _file_id_for_path(self, path):
+        with self.connection() as db:
+            row = db.execute("SELECT id FROM files WHERE path=?",
+                             (str(Path(path).resolve()),)).fetchone()
+        return int(row["id"]) if row else None
+
+    def track_by_file_id(self, file_id):
+        return self.track(file_id) if file_id else None
+
+    def profile_note(self, entity_type, entity_key):
+        """Local note for a profile entity; never touches tags."""
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT note, updated_ns FROM profile_notes "
+                "WHERE entity_type=? AND entity_key=?", (entity_type, entity_key)).fetchone()
+        return {"note": row["note"] if row else "",
+                "updated_ns": row["updated_ns"] if row else 0}
+
+    def set_profile_note(self, entity_type, entity_key, note):
+        now = time.time_ns()
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO profile_notes(entity_type, entity_key, note, updated_ns) "
+                "VALUES(?, ?, ?, ?) ON CONFLICT(entity_type, entity_key) DO UPDATE SET "
+                "note=excluded.note, updated_ns=excluded.updated_ns",
+                (entity_type, entity_key, str(note or ""), now))
+            db.commit()
+        return self.profile_note(entity_type, entity_key)
 
     # ---- MCP audit and approvals ---------------------------------------------------------
 

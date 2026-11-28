@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { core } from "./core";
-import type { CatalogStats, LibraryKind, OperationDetail, PageId, PlayableTrack, Root, Track } from "./types";
+import type { CatalogStats, LibraryKind, OperationDetail, PageId, PlayableTrack, ProfileTarget, Root, Track } from "./types";
 
 export type ActivityStatus = "running" | "done" | "error" | "cancelled";
 export type RepeatMode = "off" | "all" | "one";
@@ -110,6 +110,10 @@ interface Store {
   /** Navigation and the shared workspace context. Selection survives page changes. */
   page: PageId;
   setPage: (page: PageId) => void;
+  /** Standalone profile overlay; null returns to the current page. */
+  profile: ProfileTarget | null;
+  openProfile: (target: ProfileTarget) => void;
+  closeProfile: () => void;
   rootId: number | null;
   setRootId: (id: number | null) => void;
   libraryKind: LibraryKind;
@@ -199,7 +203,10 @@ export const useStore = create<Store>((set, get) => ({
   setSettings: (settings) => { write("settings", JSON.stringify(settings)); set({ settings }); },
 
   page: "library",
-  setPage: (page) => set({ page }),
+  setPage: (page) => set({ page, profile: null }),
+  profile: null,
+  openProfile: (profile) => set({ profile }),
+  closeProfile: () => set({ profile: null }),
   rootId: savedRoot,
   setRootId: (rootId) => {
     write("cadenza-root", rootId ? String(rootId) : "");

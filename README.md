@@ -246,11 +246,11 @@ erase an embedded or sidecar lyric.
 The full ordering and acceptance criteria live in [docs/FORK_DESIGN_BRIEF.md](docs/FORK_DESIGN_BRIEF.md).
 Landed so far: catalog foundation, pristine-tag hygiene, local MCP server with approval flow,
 two-player playback (HTML audio and optional mpv), grouped library browsing with taste signals,
-the shared full-field registry with music/audiobook separation, artist/album inspector panels,
-opt-in metadata with provenance, and the Batch Desk with scope insights. Next, in this order:
+the shared full-field registry with music/audiobook separation, standalone artist/album/track
+profiles with cached provenance, opt-in metadata with provenance, and the Batch Desk with scope
+insights. Next, in this order:
 
-1. Standalone artist/album/track profiles with cached provenance and previewed tag corrections.
-2. Genius-style two-seed curation with deterministic scoring, explanation chips and editable drafts.
+1. Genius-style two-seed curation with deterministic scoring, explanation chips and editable drafts.
 3. Music Map / Six Degrees with sourced edges and playable paths.
 4. MCP client and external agent/provider configuration.
 5. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable

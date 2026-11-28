@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import {
-  AudioLines, Disc3, GripVertical, Heart, ImagePlus, Info, PanelRightClose,
+  AudioLines, Disc3, ExternalLink, GripVertical, Heart, ImagePlus, Info, PanelRightClose,
   PanelRightOpen, Save, Sparkles, UserRound, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -384,6 +384,12 @@ function AlbumPanel({ tracks, root, registry, onChanged }: PanelProps) {
         <div className="mt-2 text-[11px] text-faint">
           {detail ? `${detail.tracks.length} track(s) · ${Object.keys(detail.shared).length} shared field(s)` : busy ? "Loading album…" : ""}
         </div>
+        {album && (
+          <Button size="sm" className="mt-2" icon={<ExternalLink className="size-3.5" />}
+            onClick={() => actions.openProfile({ kind: "album", name: album, artist })}>
+            Full album profile
+          </Button>
+        )}
       </div>
       <section className="space-y-1.5">
         <div className="flex items-center justify-between">
@@ -506,6 +512,8 @@ function ArtistPanel({ tracks, root, registry, onChanged }: PanelProps) {
         <Button variant="primary" className="flex-1" disabled={busy} icon={<Sparkles className="size-4" />}
           onClick={() => void lookup(false)}>{metadata ? "Refresh" : "Fetch bio & discography"}</Button>
         {metadata?.facts.mbid && <Button onClick={() => void writeId()}>Write MBID</Button>}
+        {artist && <Button icon={<ExternalLink className="size-3.5" />}
+          onClick={() => actions.openProfile({ kind: "artist", name: artist })}>Full profile</Button>}
       </div>
       {!metadata && <p className="text-[11px] leading-relaxed text-faint">
         Lookups are opt-in. Data is cached locally with source and licence; nothing is written to your files until you choose an apply action.
@@ -873,7 +881,7 @@ export function Inspector({ onChanged }: { onChanged: () => void }) {
   const {
     roots, rootId, selection, selectionTracks, libraryKind,
     inspectorTab, inspectorOpen, inspectorWidth, setInspectorTab, setInspectorOpen,
-    setInspectorWidth,
+    setInspectorWidth, openProfile,
   } = useStore();
   const [detached, setDetached] = useState(false);
   const [panelWidth, setPanelWidth] = useState(inspectorWidth);
@@ -953,6 +961,16 @@ export function Inspector({ onChanged }: { onChanged: () => void }) {
           <div className="text-[9.5px] font-semibold uppercase tracking-[.16em] text-faint">Inspector</div>
           <div className="truncate text-[12.5px] font-semibold" title={contextTitle}>{contextTitle}</div>
         </div>
+        {tracks.length > 0 && (
+          <button type="button" aria-label="Open track profile" title="Open full track profile"
+            onClick={() => {
+              const track = tracks[0];
+              openProfile({ kind: "track", name: track.title || track.relative, path: track.path });
+            }}
+            className="cursor-pointer rounded-md p-1 text-muted transition hover:bg-white/10 hover:text-accent-hi">
+            <ExternalLink className="size-4" />
+          </button>
+        )}
         {!detached && (
           <>
             <button type="button" aria-label="Hide inspector" title="Hide inspector"

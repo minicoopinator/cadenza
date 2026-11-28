@@ -175,6 +175,11 @@ def _read_cache(entity_key, refresh=False, entity_type="album"):
     return result
 
 
+def cached(entity_type, key):
+    """Read a metadata cache entry without any network access."""
+    return _read_cache(key, entity_type=entity_type)
+
+
 def lookup_album(artist, album, barcode=None, refresh=False, progress=None):
     """Look up one album in MusicBrainz and Cover Art Archive, then cache it."""
     artist = str(artist or "").strip()

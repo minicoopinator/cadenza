@@ -3,7 +3,8 @@
 import type {
   AudioDevice, BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview,
   CoverResizeOptions, CoverSource, EditResult, HygieneScan, ImageGenerateOptions,
-  ImageModelResult, AlbumMetadata, AlbumDetail, ArtistMetadata, FieldRegistry,
+  ImageModelResult, AlbumMetadata, AlbumDetail, AlbumProfile, ArtistMetadata, ArtistProfile,
+  FieldRegistry, ProfileNote, TrackProfile,
   LibraryData, LibraryFolders, LibraryKind, MetadataSource,
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
@@ -177,6 +178,16 @@ export const core = {
       refresh: options.refresh ?? false }, options.onProgress),
   metadataArtist: (artist: string, options: { refresh?: boolean; onProgress?: Progress } = {}) =>
     call<ArtistMetadata>("metadata_artist", { artist, refresh: options.refresh ?? false }, options.onProgress),
+  artistProfile: (artist: string, libraryKind?: LibraryKind) =>
+    call<ArtistProfile>("artist_profile", { artist, ...(libraryKind ? { library_kind: libraryKind } : {}) }),
+  albumProfile: (artist: string, album: string, libraryKind?: LibraryKind) =>
+    call<AlbumProfile>("album_profile", { artist, album,
+      ...(libraryKind ? { library_kind: libraryKind } : {}) }),
+  trackProfile: (path: string, libraryKind?: LibraryKind) =>
+    call<TrackProfile>("track_profile", { path,
+      ...(libraryKind ? { library_kind: libraryKind } : {}) }),
+  setProfileNote: (kind: string, key: string, note: string) =>
+    call<ProfileNote>("profile_note_set", { kind, key, note }),
   stats: (libraryKind?: LibraryKind) =>
     call<CatalogStats>("catalog_stats", libraryKind ? { library_kind: libraryKind } : {}),
   trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean; clear_liked?: boolean }) =>

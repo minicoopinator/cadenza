@@ -1,6 +1,12 @@
 /** Top-level navigation destinations. Tools live inside the library workspace. */
 export type PageId = "library" | "batch" | "playlists" | "hygiene" | "settings" | "about";
 
+/** A standalone profile opened from a card, the table or the Inspector. */
+export type ProfileTarget =
+  | { kind: "artist"; name: string }
+  | { kind: "album"; name: string; artist: string }
+  | { kind: "track"; name: string; path: string };
+
 /** Roots are typed so music and spoken-word collections never share editing rules. */
 export type LibraryKind = "music" | "audiobook";
 
@@ -231,6 +237,62 @@ export interface AlbumDetail {
   }>;
   /** Fields with an identical value across every track of the album. */
   shared: Record<string, string | string[]>;
+}
+
+export interface ProfileNote {
+  note: string;
+  updated_ns: number;
+}
+
+export interface TagCorrection {
+  field: string;
+  from: string;
+  to: string;
+  path: string;
+  relative: string;
+  root_path: string;
+}
+
+export interface ArtistProfile {
+  kind: "artist";
+  name: string;
+  canonical_name: string;
+  facts: Record<string, string>;
+  sources: MetadataSource[];
+  images: MetadataImage[];
+  bio: string;
+  discography: ArtistDiscographyItem[];
+  missing_releases: ArtistDiscographyItem[];
+  albums: LibraryGroup[];
+  top_tracks: Track[];
+  related_artists: Array<{ artist: string; shared: number; reason: string }>;
+  corrections: TagCorrection[];
+  note: ProfileNote;
+  cached: boolean;
+}
+
+export interface AlbumProfile {
+  kind: "album";
+  name: string;
+  artist: string;
+  facts: Record<string, string>;
+  sources: MetadataSource[];
+  images: MetadataImage[];
+  tracks: AlbumDetail["tracks"];
+  shared: AlbumDetail["shared"];
+  local_tracks: Track[];
+  health: Record<string, number>;
+  note: ProfileNote;
+  cached: boolean;
+}
+
+export interface TrackProfile {
+  kind: "track";
+  name: string;
+  track: Track;
+  copies: Track[];
+  similar: Track[];
+  note: ProfileNote;
 }
 
 export interface BrowseDirsResult {

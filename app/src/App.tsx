@@ -14,12 +14,13 @@ import { BatchDeskPage } from "./pages/BatchDeskPage";
 import { HygienePage } from "./pages/HygienePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { PlaylistsPage } from "./pages/PlaylistsPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export default function App() {
   const {
     setConnected, vibrant, setVibrant, refreshRoots, refreshStats, refreshHistory, theme,
-    page, setPage, fullscreen, setInspectorTab, setInspectorOpen,
+    page, setPage, profile, fullscreen, setInspectorTab, setInspectorOpen,
   } = useStore();
   useMediaIntegration();
 
@@ -73,12 +74,16 @@ export default function App() {
         <main className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="min-h-0 flex-1">
             <div className="h-full">
-              {page === "library" && <LibraryPage />}
-              {page === "batch" && <BatchDeskPage />}
-              {page === "playlists" && <PlaylistsPage />}
-              {page === "hygiene" && <HygienePage />}
-              {page === "settings" && <SettingsPage />}
-              {page === "about" && <AboutPage />}
+              {profile ? <ProfilePage /> : (
+                <>
+                  {page === "library" && <LibraryPage />}
+                  {page === "batch" && <BatchDeskPage />}
+                  {page === "playlists" && <PlaylistsPage />}
+                  {page === "hygiene" && <HygienePage />}
+                  {page === "settings" && <SettingsPage />}
+                  {page === "about" && <AboutPage />}
+                </>
+              )}
             </div>
           </div>
           <PlayerBar />
