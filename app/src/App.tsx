@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { ActivityCenter } from "./components/ActivityCenter";
+import { NowPlaying } from "./components/NowPlaying";
 import { PlayerBar } from "./components/PlayerBar";
 import { Sidebar, type PageId } from "./components/Sidebar";
 import { TooltipProvider } from "./components/ui";
@@ -79,6 +80,7 @@ export default function App() {
           backdropFilter: "blur(20px)",
         } }} />
       <ActivityCenter />
+      <NowPlaying />
     </TooltipProvider>
   );
 }

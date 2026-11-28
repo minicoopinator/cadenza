@@ -497,6 +497,16 @@ def player_stop(params, emit):
     return playerctl.controller().stop()
 
 
+@method()
+def player_open_external(params, emit):
+    target = library_path(params["path"])
+    try:
+        playerctl.open_external(target)
+    except playerctl.PlayerError as error:
+        raise RpcError(str(error), "player") from error
+    return {"opened": str(target)}
+
+
 # ---- MCP surface --------------------------------------------------------------------------
 
 @method()

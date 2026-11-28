@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { VirtualTable, type Column } from "../components/VirtualTable";
 import { Button, ConfirmDialog, Empty, Glass, formatDuration } from "../components/ui";
 import { core } from "../lib/core";
+import { toPlayable } from "../lib/playable";
 import { useStore } from "../lib/store";
 import type { LibraryData, PlaylistSummary } from "../lib/types";
 
@@ -91,10 +92,7 @@ export function PlaylistsPage() {
 
   const play = () => {
     if (!draft.length) return;
-    setQueue(draft.map((track) => ({
-      path: track.path, title: track.title, artist: track.artist, album: track.album,
-      duration_ms: track.duration_ms, has_cover: 0, liked: null,
-    })), 0);
+    setQueue(draft.map((track) => toPlayable(track, root.path)), 0);
     toast.success(`Queued ${draft.length} track(s)`);
   };
 

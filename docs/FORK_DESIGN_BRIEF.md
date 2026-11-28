@@ -483,6 +483,10 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
   `set_property` and `quit`. `cadenza/playerctl.py` uses that path, and a browser smoke test
   played a real catalog track, polled position, paused, skipped, and confirmed the skip was
   written to the catalog through the existing feedback RPC. HTML audio remains the default.
+- **Full-screen player** (2026-11-28): browser smoke test opened a real mpv-playing track in the
+  immersive view, confirmed cover art and visualiser rendered, exercised the queue and playlist
+  tabs, verified local LRC lines rendered with an advancing karaoke fill, paused from the overlay,
+  and closed with `Esc`. No console errors were recorded.
 
 ---
 
@@ -606,25 +610,25 @@ Create a first-class **Hygiene** page.
 
 The player is required for the fork.
 
-### Phase 1: preview/mini player
+### Phase 1: player shell (done)
 
-- Bottom persistent player bar.
-- Play/pause, seek, previous/next, volume.
-- Queue drawer.
-- Local file playback via Web Audio/HTML Audio.
+- Bottom persistent player bar with cover art, transport, seek and volume.
+- Full-screen now playing with large artwork, ambient visualiser, karaoke-style lyrics,
+  live queue (reorder/remove/play) and saved-playlist loading/saving.
+- Local file playback via HTML audio, with an optional native mpv satellite.
 - “Open with system player” fallback.
-- Export current queue to `.m3u8`.
+- Save the current queue to `.m3u8`.
 
-### Phase 2: serious playback provider
+### Phase 2: serious playback provider (partial)
 
-- Native backend via libmpv or libVLC.
+- Native backend via libmpv landed; libVLC remains deferred. ✅
+- Synced lyrics panel landed in the full-screen player. ✅
 - Gapless playback.
 - ReplayGain support.
 - Media keys.
 - Output device selection.
 - Queue persistence.
 - Crossfade optional.
-- Synced lyrics panel.
 
 ### Playback data
 

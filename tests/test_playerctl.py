@@ -79,6 +79,29 @@ def test_player_status_over_rpc(monkeypatch, tmp_path):
     assert reply["result"]["playing"] is False
 
 
+def test_open_external_requires_a_library_root(monkeypatch, tmp_path, library):
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    outside = tmp_path / "outside.mp3"
+    outside.write_bytes(b"x")
+    reply = call({"id": 2, "method": "player_open_external",
+                  "params": {"path": str(outside)}}, monkeypatch, tmp_path)[2]
+    assert reply["ok"] is False
+    assert reply["error"]["code"] == "path"
+
+
+def test_open_external_delegates_to_the_system_player(monkeypatch, tmp_path, library):
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    track = next(library.rglob("*.mp3"))
+    opened = []
+    monkeypatch.setattr(playerctl, "open_external", lambda path: opened.append(path))
+    reply = call({"id": 2, "method": "player_open_external",
+                  "params": {"path": str(track)}}, monkeypatch, tmp_path)[2]
+    assert reply["ok"]
+    assert opened == [track.resolve()]
+
+
 @pytest.mark.skipif(not os.environ.get("CADENZA_MPV") and not shutil.which("mpv"),
                     reason="set CADENZA_MPV to an mpv binary for the live provider test")
 def test_live_mpv_provider(tmp_path, library):

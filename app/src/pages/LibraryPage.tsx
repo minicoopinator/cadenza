@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { VirtualTable, type Column } from "../components/VirtualTable";
 import { Button, Chip, Empty, Glass, formatBytes, formatDuration } from "../components/ui";
 import { core } from "../lib/core";
+import { toPlayable } from "../lib/playable";
 import { useStore } from "../lib/store";
 import type { Track } from "../lib/types";
 
@@ -151,7 +152,8 @@ export function LibraryPage() {
         {loading && <div className="px-3 py-1.5 text-[11px] text-accent-hi">Loading {total.toLocaleString()} matches…</div>}
         <VirtualTable rows={rows} columns={columns} rowId={(row) => row.path}
           selected={selected} onSelect={setSelected}
-          onActivate={(row) => setQueue(rows, rows.findIndex((item) => item.path === row.path))}
+          onActivate={(row) => setQueue(rows.map((item) => toPlayable(item, item.root_path)),
+            rows.findIndex((item) => item.path === row.path))}
           empty={roots.length === 0 ? (
             <Empty icon={<Database className="size-6" />} title="No library folders yet"
               hint="Add a folder above, then scan it. Cadenza parses only new or changed files." />

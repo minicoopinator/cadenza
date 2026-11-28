@@ -86,6 +86,9 @@ export interface PlayableTrack {
   duration_ms?: number | null;
   liked?: number | null;
   has_cover?: number;
+  /** Catalog-relative path and root, used to fetch artwork and lyrics. */
+  relative?: string;
+  root_path?: string;
 }
 
 export interface CatalogPage {

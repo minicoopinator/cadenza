@@ -13,6 +13,7 @@ import queue
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -224,3 +225,20 @@ def controller():
     if _controller is None:
         _controller = MpvController()
     return _controller
+
+
+def open_external(path):
+    """Hand a library file to the operating system's default audio player."""
+    target = Path(path)
+    if not target.is_file():
+        raise PlayerError("track is not a local file")
+    try:
+        if sys.platform == "win32":
+            os.startfile(target)  # noqa: S606 - deliberate OS association
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(target.resolve())])
+        else:
+            subprocess.Popen(["xdg-open", str(target.resolve())],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as error:
+        raise PlayerError(f"could not open the system player: {error}") from error

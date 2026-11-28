@@ -166,6 +166,7 @@ export const core = {
   playerSeek: (seconds: number, absolute = true) => call<PlayerStatus>("player_seek", { seconds, absolute }),
   playerVolume: (level: number) => call<PlayerStatus>("player_volume", { level }),
   playerStop: () => call<PlayerStatus>("player_stop", {}),
+  playerOpenExternal: (path: string) => call<{ opened: string }>("player_open_external", { path }),
 
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>
