@@ -6,11 +6,12 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { AnimatePresence, motion } from "framer-motion";
-import { GripVertical, ListMusic, Music2, Plus, Save, Search, Shuffle, Trash2, X } from "lucide-react";
+import { GripVertical, ImageIcon, ListMusic, Music2, Plus, Save, Search, Shuffle, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import clsx from "clsx";
 import { DirectoryTree } from "../components/DirectoryTree";
+import { PlaylistArtDialog } from "../components/PlaylistArtDialog";
 import { Button, ConfirmDialog, Empty, Glass, formatDuration } from "../components/ui";
 import { core, CoreError } from "../lib/core";
 import { useStore } from "../lib/store";
@@ -48,6 +49,8 @@ export function PlaylistsPage() {
   const [opened, setOpened] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [artOpen, setArtOpen] = useState(false);
+  const [artUrl, setArtUrl] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (card) loadLibrary().catch((e) => toast.error((e as Error).message)); }, [card, loadLibrary]);
@@ -55,6 +58,17 @@ export function PlaylistsPage() {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); search.current?.focus(); } };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
   }, []);
+  const loadArt = useCallback(async () => {
+    if (!card || !name.trim()) { setArtUrl(null); return; }
+    try {
+      const result = await core.playlistArtGet(card, name.trim());
+      setArtUrl(result.image);
+    } catch { setArtUrl(null); }
+  }, [card, name]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadArt(), 150);
+    return () => window.clearTimeout(timer);
+  }, [loadArt]);
 
   const byPath = useMemo(() => new Map((library?.tracks ?? []).map((t) => [t.path, t])), [library]);
   const shown = useMemo(() => {
@@ -146,13 +160,20 @@ export function PlaylistsPage() {
 
       <Glass className="flex w-[400px] shrink-0 flex-col p-5">
         <h1 className="mb-3 text-[22px] font-semibold">Playlist</h1>
-        <select className="input mb-2.5 cursor-pointer" value={opened} onChange={(e) => openExisting(e.target.value)}>
-          <option value="">New playlist</option>
-          {library?.playlists.map((p) => (
-            <option key={p.relative} value={p.relative}>{p.name} ({p.tracks.length}){p.missing.length ? ` · ${p.missing.length} missing` : ""}</option>
-          ))}
-        </select>
-        <input className="input mb-3" placeholder="Playlist name, e.g. Road trip mixtape" value={name} onChange={(e) => setName(e.target.value)} />
+        <div className="mb-2.5 flex items-center gap-2">
+          <select className="input min-w-0 cursor-pointer" value={opened} onChange={(e) => openExisting(e.target.value)}>
+            <option value="">New playlist</option>
+            {library?.playlists.map((p) => (
+              <option key={p.relative} value={p.relative}>{p.name} ({p.tracks.length}){p.missing.length ? ` · ${p.missing.length} missing` : ""}</option>
+            ))}
+          </select>
+          {artUrl && <img src={artUrl} alt="Playlist artwork" className="size-9 shrink-0 rounded-lg object-cover" />}
+        </div>
+        <div className="mb-3 flex gap-2">
+          <input className="input min-w-0 flex-1" placeholder="Playlist name, e.g. Road trip mixtape" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button size="sm" disabled={!card || !name.trim()} icon={<ImageIcon className="size-3.5" />}
+            onClick={() => setArtOpen(true)}>Art</Button>
+        </div>
         <div className="glass-inset scroll min-h-0 flex-1 overflow-y-auto p-1.5">
           {mix.length === 0 ? (
             <Empty icon={<ListMusic className="size-6" />} title="Build a mixtape" hint="Add tracks from anywhere in your library, then drag to put them in order." />
@@ -184,6 +205,10 @@ export function PlaylistsPage() {
         open={confirm} onOpenChange={setConfirm} title="Replace existing playlist?" confirm="Replace"
         body={<>“{name.trim()}.m3u8” already exists. The old version is backed up on this computer first.</>}
         onConfirm={() => void save(true)}
+      />
+      <PlaylistArtDialog
+        open={artOpen} onOpenChange={setArtOpen} card={card} name={name}
+        onChanged={() => void loadArt()}
       />
     </div>
   );

@@ -116,7 +116,6 @@ export function AboutPage() {
           <div className="text-center">
             <div className="text-[15px] font-semibold">DAP Neo</div>
             <div className="mt-0.5 text-[12.5px] text-muted">Portable music player with a click wheel and microSD storage</div>
-            <div className="mt-1 text-[11.5px] text-faint">Illustration is generic. Add your own photo in public/brand/.</div>
           </div>
           <button onClick={() => void openLink(LINKS.product)}
             className="w-full cursor-pointer rounded-xl bg-gradient-to-b from-accent-hi to-accent px-4 py-2.5 text-[13.5px] font-semibold text-white shadow-[0_8px_22px_-8px_rgba(34,96,208,.9)] transition hover:brightness-110">

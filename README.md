@@ -59,6 +59,9 @@ future firmware).
   reorder, save.
 - Open and edit existing playlists; replacing one backs the old version up first.
 - Entries that point at missing files are flagged.
+- Give a playlist its own **Art**: paste an image (including one generated elsewhere), choose
+  or drop a file, or generate one with a local OpenAI-compatible image server. Artwork is
+  stored on this computer and packed into `covers.bin` at Build time.
 
 **Tags & covers** — edit tags and album art for one track or many at once.
 - Fields: title, artist, album artist, album, genre, year, disc, track, plus narrator, series,
@@ -175,8 +178,15 @@ only if the player is configured for that scope.
    the old version is backed up.
 4. Select a saved playlist to open and edit it. Entries marked missing point at files that
    aren't on the card.
+5. For cover art, press **Art** beside the playlist name. Paste an image generated elsewhere
+   (for example in Gemini), drop/choose a file, or connect to a local image server (LM Studio,
+   etc.), fetch its models, pick one, edit the prompt and press **Generate**. Accept with
+   **Save artwork**, then Build.
 
-Rebuild afterwards so the player's library includes the playlist.
+Rebuild afterwards so the player's library includes the playlist. Current firmware shows album
+art only; the playlist key and firmware work needed to display playlist art and add albums and
+playlists to Recently Played are in
+[docs/firmware-playlist-art-handoff.md](docs/firmware-playlist-art-handoff.md).
 
 ### Tags & covers
 
@@ -256,6 +266,10 @@ features.
 - **Firmware support for `chapters.bin`:** the companion already parses embedded M4A/M4B chapters,
   but the player still treats each track in a book folder as one chapter. The reader and playback
   plan is in [docs/firmware-m4a-chapters-handoff.md](docs/firmware-m4a-chapters-handoff.md).
+- **Firmware support for playlist art and richer Recently Played:** playlist art is already
+  written into `covers.bin` under a namespaced key, but the player currently draws only album
+  art and stores only recent tracks. The lookup, list-row renderer and typed-recents plan is in
+  [docs/firmware-playlist-art-handoff.md](docs/firmware-playlist-art-handoff.md).
 
 ### Online helpers (opt-in, since they send metadata out)
 - **Cover search** from MusicBrainz / Cover Art Archive, with preview before applying.

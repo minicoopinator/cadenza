@@ -72,7 +72,7 @@ export function SettingsPage() {
               Fingerprint scope
               <select value={settings.scope}
                 onChange={(e) => updateSettings({ scope: Number(e.target.value) as 0 | 1 })}
-                className="mt-1 w-full rounded-xl border border-white/[.10] bg-black/25 px-3 py-2 text-[12.5px] text-text">
+                className="control mt-1 w-full rounded-xl px-3 py-2 text-[12.5px]">
                 <option value={0}>Full card</option>
                 <option value={1}>Audiobook folders only</option>
               </select>
@@ -82,7 +82,7 @@ export function SettingsPage() {
               <input value={settings.firmwareVersion}
                 onChange={(e) => updateSettings({ firmwareVersion: e.target.value })}
                 placeholder="Keep the version on the card"
-                className="mt-1 w-full rounded-xl border border-white/[.10] bg-black/25 px-3 py-2 text-[12.5px] text-text placeholder:text-faint" />
+                className="control mt-1 w-full rounded-xl px-3 py-2 text-[12.5px] placeholder:text-faint" />
             </label>
           </div>
         </Glass>
@@ -94,7 +94,7 @@ export function SettingsPage() {
             Activity log lines to keep
             <select value={settings.logLimit}
               onChange={(e) => updateSettings({ logLimit: Number(e.target.value) })}
-              className="mt-1 w-full rounded-xl border border-white/[.10] bg-black/25 px-3 py-2 text-[12.5px] text-text">
+              className="control mt-1 w-full rounded-xl px-3 py-2 text-[12.5px]">
               {[50, 100, 200, 500].map((n) => <option key={n} value={n}>{n} lines</option>)}
             </select>
           </label>

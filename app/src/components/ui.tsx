@@ -49,7 +49,7 @@ export function Switch({ checked, onChange, title, detail, disabled }: {
       </span>
       <RSwitch.Root
         checked={checked} onCheckedChange={onChange} disabled={disabled}
-        className="relative h-[26px] w-[46px] shrink-0 rounded-full bg-white/[.16] transition-colors data-[state=checked]:bg-accent
+        className="switch-track relative h-[26px] w-[46px] shrink-0 rounded-full transition-colors data-[state=checked]:bg-accent
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-hi/60"
       >
         <RSwitch.Thumb asChild>
@@ -107,7 +107,7 @@ export function Tip({ text, children }: { text: string; children: ReactNode }) {
     <Tooltip.Root delayDuration={350}>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content sideOffset={8} className="z-50 rounded-lg bg-[#1d1f26] border border-white/10 px-2.5 py-1.5 text-[12px] shadow-xl">
+        <Tooltip.Content sideOffset={8} className="tooltip-panel z-50 rounded-lg px-2.5 py-1.5 text-[12px] shadow-xl">
           {text}
         </Tooltip.Content>
       </Tooltip.Portal>
@@ -123,7 +123,7 @@ export function ConfirmDialog({ open, onOpenChange, title, body, confirm, onConf
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
-        <Dialog.Content className="glass fixed left-1/2 top-1/2 z-50 w-[420px] -translate-x-1/2 -translate-y-1/2 p-6 !bg-[#16181d]/90 focus:outline-none">
+        <Dialog.Content className="glass modal-panel fixed left-1/2 top-1/2 z-50 w-[420px] -translate-x-1/2 -translate-y-1/2 p-6 focus:outline-none">
           <Dialog.Title className="text-[17px] font-semibold mb-2">{title}</Dialog.Title>
           <Dialog.Description asChild><div className="text-muted leading-relaxed mb-5">{body}</div></Dialog.Description>
           <div className="flex justify-end gap-2">

@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cache, chapters, vendor  # noqa: F401  (vendor puts its tools on sys.path)
+from . import cache, chapters, playlist_art, vendor  # noqa: F401  (vendor puts its tools on sys.path)
 from .cache import BuildCache
 from .paths import PathEscape, safe_relative
 import cover_export
@@ -322,6 +322,9 @@ def build(path, library=True, covers=True, fingerprint=True, dry_run=False,
                                                     cache.cover_record if cache.enabled
                                                     else cover_export.cover_record,
                                                     echo_sync.art_describer(volume))
+                playlist_covers = playlist_art.add_to_covers(root, found)
+                if playlist_covers:
+                    print(f"{playlist_covers} playlist cover(s)")
                 missing = list(found.missing)
                 cover_count = len(found.records)
                 capacity = echo_sync.covers_capacity(echo / echo_sync.COVERS_FILE.name,
@@ -469,6 +472,7 @@ def preflight(path, library=True, covers=True, fingerprint=True, use_cache=True,
             found = cover_export.collect_covers(root, sources, cover_export.cover_record,
                                                 echo_sync.art_describer(
                                                     echo_sync.detect_volume(root)))
+            playlist_art.add_to_covers(root, found)
             capacity = echo_sync.covers_capacity(echo / echo_sync.COVERS_FILE.name,
                                                  len(found.records))
             estimated["covers.bin"] = len(cover_export.encode_stamped(

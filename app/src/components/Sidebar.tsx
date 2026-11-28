@@ -50,6 +50,25 @@ export function Sidebar({ page, onPage }: { page: PageId; onPage: (p: PageId) =>
           <div className="text-[15px] font-bold tracking-wide">{APP_NAME}</div>
         </div>
         <nav className="flex flex-col gap-1">
+          <button
+            type="button"
+            onClick={() => setActivityOpen(true)}
+            className="flex cursor-pointer items-center gap-3 rounded-[14px] px-3.5 py-3 text-[13.5px] font-medium text-muted transition-colors hover:bg-white/[.06] hover:text-text"
+          >
+            <Activity className="size-[18px]" strokeWidth={1.9} />
+            <span>Activity</span>
+            {running > 0 && (
+              <span className="ml-auto grid size-5 place-items-center rounded-full bg-accent-hi/30 text-[10.5px] font-semibold text-text">{running}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCardOpen(true)}
+            className="mb-1 flex cursor-pointer items-center gap-3 rounded-[14px] px-3.5 py-3 text-[13.5px] font-medium text-muted transition-colors hover:bg-white/[.06] hover:text-text"
+          >
+            <HardDrive className="size-[18px]" strokeWidth={1.9} />
+            <span>SD Card</span>
+          </button>
           {items.map(({ id, label, icon: Icon, key }) => {
             const active = page === id;
             return (
@@ -71,25 +90,6 @@ export function Sidebar({ page, onPage }: { page: PageId; onPage: (p: PageId) =>
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setActivityOpen(true)}
-            className="mt-1 flex cursor-pointer items-center gap-3 rounded-[14px] px-3.5 py-3 text-[13.5px] font-medium text-muted transition-colors hover:bg-white/[.06] hover:text-text"
-          >
-            <Activity className="size-[18px]" strokeWidth={1.9} />
-            <span>Activity</span>
-            {running > 0 && (
-              <span className="ml-auto grid size-5 place-items-center rounded-full bg-accent-hi/30 text-[10.5px] font-semibold text-text">{running}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setCardOpen(true)}
-            className="flex cursor-pointer items-center gap-3 rounded-[14px] px-3.5 py-3 text-[13.5px] font-medium text-muted transition-colors hover:bg-white/[.06] hover:text-text"
-          >
-            <HardDrive className="size-[18px]" strokeWidth={1.9} />
-            <span>SD Card</span>
-          </button>
         </nav>
 
         <div className="mt-auto flex flex-col gap-3 pt-4">
@@ -109,7 +109,7 @@ export function Sidebar({ page, onPage }: { page: PageId; onPage: (p: PageId) =>
             {info && (
               <>
                 {total > 0 && (
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div className="track h-1.5 w-full overflow-hidden rounded-full">
                     <div className="h-full rounded-full bg-accent-hi" style={{ width: `${usedPct}%` }} />
                   </div>
                 )}

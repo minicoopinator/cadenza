@@ -53,7 +53,7 @@ function Report({ report, dry }: { report: BuildReport; dry: boolean }) {
             <span className="flex items-center gap-1.5"><Sparkles className="size-3.5" />Fast rebuild</span>
             <span>{reused.toLocaleString()} of {total.toLocaleString()} reused</span>
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+          <div className="track h-1.5 overflow-hidden rounded-full">
             <motion.div className="h-full rounded-full bg-gradient-to-r from-accent to-[#7cc4ff]" initial={{ width: 0 }} animate={{ width: `${(reused / total) * 100}%` }} transition={{ duration: 0.8 }} />
           </div>
         </div>
@@ -142,7 +142,7 @@ function Preview({ data, onRefresh, busy }: { data: BuildPreview; onRefresh: () 
 function logTone(line: string) {
   if (/skipped|not found|error/i.test(line)) return "text-warn";
   if (/^\s*\d+ (tracks|covers)|wrote|written/i.test(line)) return "text-good";
-  return "text-[#c9c9d1]";
+  return "log-text";
 }
 
 interface BuildOpts {
@@ -291,7 +291,7 @@ export function BuildPage() {
                     value={opts.firmware_version}
                     onChange={(event) => setOpts({ ...opts, firmware_version: event.target.value })}
                     placeholder="Keep card version"
-                    className="mt-1 w-full rounded-xl border border-white/[.10] bg-black/25 px-3 py-2 text-[12px] text-text placeholder:text-faint"
+                    className="control mt-1 w-full rounded-xl px-3 py-2 text-[12px] placeholder:text-faint"
                   />
                 </label>
                 <div className="mt-2 flex items-center justify-between gap-3">
@@ -299,7 +299,7 @@ export function BuildPage() {
                   <select
                     value={opts.scope}
                     onChange={(event) => setOpts({ ...opts, scope: Number(event.target.value) as 0 | 1 })}
-                    className="rounded-xl border border-white/[.10] bg-black/25 px-2 py-1.5 text-[12px] text-text"
+                    className="control rounded-xl px-2 py-1.5 text-[12px]"
                   >
                     <option value={0}>Full card</option>
                     <option value={1}>Audiobook folders only</option>
@@ -334,10 +334,10 @@ export function BuildPage() {
         </Glass>
 
         <Glass className="flex min-w-0 flex-1 flex-col p-5">
-          <div className="mb-3 flex items-center gap-1 rounded-xl bg-black/25 p-1 self-start">
+          <div className="sunken mb-3 flex items-center gap-1 rounded-xl border p-1 self-start">
             {(["result", "log", "review"] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={clsx("relative cursor-pointer rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium capitalize transition", tab === t ? "text-text" : "text-muted hover:text-text")}>
-                {tab === t && <motion.span layoutId="build-tab" className="absolute inset-0 rounded-lg bg-white/10" />}
+                {tab === t && <motion.span layoutId="build-tab" className="segment absolute inset-0 rounded-lg" />}
                 <span className="relative">{t === "log" ? "Activity" : t === "review" ? "Review" : "Result"}</span>
               </button>
             ))}
@@ -357,7 +357,7 @@ export function BuildPage() {
             )}
           </div>
           {busy === "build" && (
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div className="track mt-3 h-1.5 overflow-hidden rounded-full">
               <motion.div className="h-full w-1/3 rounded-full bg-gradient-to-r from-accent to-[#7cc4ff]" animate={{ x: ["-100%", "300%"] }} transition={{ repeat: Infinity, duration: 1.3, ease: "easeInOut" }} />
             </div>
           )}

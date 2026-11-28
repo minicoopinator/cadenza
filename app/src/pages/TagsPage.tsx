@@ -232,7 +232,7 @@ export function TagsPage() {
           <input ref={search} className="input !pl-9 !pr-24" placeholder="Search tags, narrator, series or path" value={query} onChange={(e) => setQuery(e.target.value)} />
           <select
             aria-label="Content type"
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg border border-white/[.10] bg-[#20232b] px-2 py-1 text-[11.5px] text-muted"
+            className="control absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-[11.5px] text-muted"
             value={kind}
             onChange={(e) => setKind(e.target.value as "all" | ContentKind)}
           >

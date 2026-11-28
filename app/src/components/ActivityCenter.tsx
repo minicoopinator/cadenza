@@ -71,11 +71,11 @@ export function ActivityCenter() {
             </Dialog.Close>
           </div>
 
-          <div className="mt-4 flex gap-1 rounded-xl bg-black/25 p-1">
+          <div className="sunken mt-4 flex gap-1 rounded-xl border p-1">
             {(["activity", "history"] as const).map((name) => (
               <button key={name} type="button" onClick={() => setTab(name)}
                 className={clsx("flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-[12.5px] font-medium capitalize transition",
-                  tab === name ? "bg-white/10 text-text" : "text-muted hover:text-text")}>
+                  tab === name ? "segment text-text" : "text-muted hover:text-text")}>
                 {name}
               </button>
             ))}
@@ -102,7 +102,7 @@ export function ActivityCenter() {
                     )}
                   </div>
                   {entry.logs.length > 0 && (
-                    <pre className="scroll mt-2.5 max-h-32 overflow-auto rounded-xl bg-black/25 p-2.5 font-mono text-[11px] leading-relaxed text-[#c9c9d1]">
+                    <pre className="sunken log-text scroll mt-2.5 max-h-32 overflow-auto rounded-xl border p-2.5 font-mono text-[11px] leading-relaxed">
                       {entry.logs.join("\n")}
                     </pre>
                   )}

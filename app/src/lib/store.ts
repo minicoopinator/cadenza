@@ -21,6 +21,10 @@ export interface Settings {
   scope: 0 | 1;
   firmwareVersion: string;
   logLimit: number;
+  imageBaseUrl: string;
+  imageApiKey: string;
+  imageModel: string;
+  imagePrompt: string;
 }
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -38,9 +42,18 @@ const savedSettings: Settings = (() => {
       scope: value.scope === 1 ? 1 : 0,
       firmwareVersion: typeof value.firmwareVersion === "string" ? value.firmwareVersion : "",
       logLimit: Number.isFinite(value.logLimit) ? Math.min(1000, Math.max(20, Number(value.logLimit))) : 200,
+      imageBaseUrl: typeof value.imageBaseUrl === "string" ? value.imageBaseUrl : "http://127.0.0.1:1234/v1",
+      imageApiKey: typeof value.imageApiKey === "string" ? value.imageApiKey : "",
+      imageModel: typeof value.imageModel === "string" ? value.imageModel : "",
+      imagePrompt: typeof value.imagePrompt === "string" ? value.imagePrompt :
+        "Square playlist cover art, bold graphic design, no text, high contrast, music mood",
     };
   } catch {
-    return { fastBuild: true, scope: 0, firmwareVersion: "", logLimit: 200 };
+    return {
+      fastBuild: true, scope: 0, firmwareVersion: "", logLimit: 200,
+      imageBaseUrl: "http://127.0.0.1:1234/v1", imageApiKey: "", imageModel: "",
+      imagePrompt: "Square playlist cover art, bold graphic design, no text, high contrast, music mood",
+    };
   }
 })();
 const savedActivity: ActivityEntry[] = (() => {

@@ -153,6 +153,16 @@ export interface BuildOptions {
   scope?: 0 | 1;
 }
 
+export interface PlaylistArtInfo { image: string | null; key: string }
+export interface ImageModelResult { models: string[] }
+export interface ImageGenerateOptions {
+  base_url: string;
+  api_key?: string;
+  model: string;
+  prompt: string;
+  size?: string;
+}
+
 export const core = {
   onStatus: transport.onStatus,
   ping: () => call<{ version: string }>("ping"),
@@ -174,6 +184,16 @@ export const core = {
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>
     call<{ file: string; count: number }>("save_playlist", { path, name, tracks, folder, overwrite }),
+  playlistArtGet: (path: string, name: string) =>
+    call<PlaylistArtInfo>("playlist_art_get", { path, name }),
+  playlistArtSet: (path: string, name: string, image_b64: string) =>
+    call<{ name: string; key: string; bytes: number }>("playlist_art_set", { path, name, image_b64 }),
+  playlistArtClear: (path: string, name: string) =>
+    call<{ removed: boolean }>("playlist_art_clear", { path, name }),
+  imageModels: (base_url: string, api_key?: string) =>
+    call<ImageModelResult>("image_models", { base_url, ...(api_key ? { api_key } : {}) }),
+  imageGenerate: (options: ImageGenerateOptions) =>
+    call<{ image: string }>("image_generate", options),
   tags: (path: string) => call<TagRow[]>("tags", { path }),
   applyEdits: (
     path: string, changes: Record<string, Record<string, string>>,

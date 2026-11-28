@@ -63,6 +63,12 @@ input, textarea { user-select: text; }
     radial-gradient(35% 40% at 85% 6%, rgba(40, 175, 180, 0.14), transparent 70%),
     var(--color-ink);
 }
+:root[data-theme="light"] .app-bg[data-vibrant="true"] {
+  background:
+    radial-gradient(60% 55% at 8% 0%, rgba(82, 145, 240, 0.18), transparent 70%),
+    radial-gradient(55% 60% at 100% 100%, rgba(145, 110, 230, 0.13), transparent 70%),
+    rgba(238, 242, 248, 0.72);
+}
 
 .glass {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035));
@@ -98,6 +104,46 @@ input, textarea { user-select: text; }
 :root[data-theme="light"] .scroll { scrollbar-color: rgba(20, 28, 45, 0.22) transparent; }
 :root[data-theme="light"] .scroll::-webkit-scrollbar-thumb { background: rgba(20, 28, 45, 0.2); }
 
+/* Native controls must follow the theme, including their popup option lists. */
+:root[data-theme="light"] select,
+:root[data-theme="light"] input,
+:root[data-theme="light"] textarea { color-scheme: light; }
+:root[data-theme="light"] select option { background: #fff; color: var(--color-text); }
+
+/* Semantic surfaces: dark by default, softened by the light theme. */
+.control {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: var(--color-text);
+}
+.sunken { background: rgba(0, 0, 0, 0.24); border-color: rgba(255, 255, 255, 0.07); }
+.segment, .track { background: rgba(255, 255, 255, 0.10); }
+.switch-track { background: rgba(255, 255, 255, 0.16); }
+.tooltip-panel {
+  background: rgba(29, 31, 38, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #f2f2f5;
+}
+.modal-panel { background: rgba(22, 24, 29, 0.92); }
+.log-text { color: #c9c9d1; }
+
+:root[data-theme="light"] .control {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(20, 28, 45, 0.14);
+}
+:root[data-theme="light"] .sunken { background: rgba(20, 28, 45, 0.05); border-color: rgba(20, 28, 45, 0.10); }
+:root[data-theme="light"] .segment, :root[data-theme="light"] .track { background: rgba(20, 28, 45, 0.09); }
+:root[data-theme="light"] .switch-track { background: rgba(20, 28, 45, 0.14); }
+:root[data-theme="light"] .switch-track[data-state="checked"] { background: var(--color-accent); }
+:root[data-theme="light"] .tooltip-panel {
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(20, 28, 45, 0.14);
+  color: var(--color-text);
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.35);
+}
+:root[data-theme="light"] .modal-panel { background: rgba(255, 255, 255, 0.96); }
+:root[data-theme="light"] .log-text { color: #343b4b; }
+
 .input {
   width: 100%; border-radius: 12px; padding: 9px 12px;
   background: rgba(255, 255, 255, 0.06);
@@ -123,5 +169,9 @@ input, textarea { user-select: text; }
 .skeleton {
   background: linear-gradient(90deg, rgba(255,255,255,.04) 25%, rgba(255,255,255,.10) 50%, rgba(255,255,255,.04) 75%);
   background-size: 200% 100%; animation: shimmer 1.4s infinite linear; border-radius: 10px;
+}
+:root[data-theme="light"] .skeleton {
+  background: linear-gradient(90deg, rgba(20,28,45,.04) 25%, rgba(20,28,45,.11) 50%, rgba(20,28,45,.04) 75%);
+  background-size: 200% 100%;
 }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

@@ -17,7 +17,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, cleanup, core, editor, lyrics, playlists
+from . import __version__, ai_art, cleanup, core, editor, lyrics, playlist_art, playlists
 from .paths import PathEscape
 
 PROTOCOL = 1
@@ -226,6 +226,47 @@ def save_playlist(params, emit):
         code = "exists" if "already exists" in str(error) else "error"
         raise RpcError(str(error), code) from error
     return {"file": target.name, "count": len(params["tracks"])}
+
+
+@method()
+def playlist_art_get(params, emit):
+    data = playlist_art.load(params["path"], params["name"])
+    return {"image": data_url(data, sniff_mime(data)) if data else None,
+            "key": f"{playlist_art.playlist_key(params['name']):08x}"}
+
+
+@method()
+def playlist_art_set(params, emit):
+    data = image_bytes(params)
+    if data is None:
+        raise RpcError("no image supplied", "image")
+    try:
+        return playlist_art.save(params["path"], params["name"], data)
+    except (ValueError, OSError) as error:
+        raise RpcError(str(error), "image") from error
+
+
+@method()
+def playlist_art_clear(params, emit):
+    return {"removed": playlist_art.clear(params["path"], params["name"])}
+
+
+@method(heavy=True)
+def image_models(params, emit):
+    try:
+        return {"models": ai_art.fetch_models(params["base_url"], params.get("api_key", ""))}
+    except core.CompanionError as error:
+        raise RpcError(str(error)) from error
+
+
+@method(heavy=True)
+def image_generate(params, emit):
+    try:
+        data = ai_art.generate(params["base_url"], params.get("model", ""), params.get("prompt", ""),
+                               params.get("api_key", ""), params.get("size", "1024x1024"))
+    except core.CompanionError as error:
+        raise RpcError(str(error)) from error
+    return {"image": data_url(data, "image/jpeg")}
 
 
 @method(heavy=True)
