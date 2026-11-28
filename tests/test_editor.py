@@ -72,6 +72,15 @@ def test_no_undo_available(monkeypatch, tmp_path):
         editor.undo()
 
 
+def test_operation_paths_available_before_undo(monkeypatch, tmp_path, library):
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    track = relative(library)
+    result = editor.apply(library, {track: {"title": "New title"}})
+    assert editor.operation_paths(result.operation) == [str(library / track)]
+    assert editor.undo(result.operation) == 1
+    assert editor.operation_paths(result.operation) == []
+
+
 def test_id3_tags_are_real_after_edit(monkeypatch, tmp_path, library):
     monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
     track = relative(library)

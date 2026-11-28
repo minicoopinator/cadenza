@@ -81,3 +81,40 @@ def test_hygiene_scan_is_read_only(monkeypatch, tmp_path, library):
         "path": str(library), "paths": ["Thumbs.db"]}}, monkeypatch, tmp_path)
     assert removed[2]["result"]["removed"] == ["Thumbs.db"]
     assert not (library / "Thumbs.db").exists()
+
+
+def test_pristine_scan_apply_and_undo_over_rpc(monkeypatch, tmp_path, library):
+    from mutagen.id3 import ID3, TXXX
+    from cadenza import pristine
+
+    call({"id": 1, "method": "catalog_root_add", "params": {"path": str(library)}},
+         monkeypatch, tmp_path)
+    call({"id": 2, "method": "catalog_scan"}, monkeypatch, tmp_path)
+    track = next(p.relative_to(library).as_posix() for p in library.rglob("*.mp3"))
+    tags = ID3(library / track)
+    tags.add(TXXX(encoding=3, desc="SOURCE", text=["Deezer"]))
+    tags.add(TXXX(encoding=3, desc="KEEPME", text=["important"]))
+    tags.save()
+    original = (library / track).read_bytes()
+
+    scanned = call({"id": 3, "method": "pristine_scan",
+                    "params": {"path": str(library)}}, monkeypatch, tmp_path)
+    items = scanned[3]["result"]["items"]
+    assert len(items) == 1
+    selected = [{"path": item["path"], "frame": item["frame"]} for item in items]
+    applied = call({"id": 4, "method": "pristine_apply",
+                    "params": {"path": str(library), "items": selected}}, monkeypatch, tmp_path)
+    assert applied[4]["result"]["changed"] == [track]
+    assert not any(item["path"] == track for item in pristine.scan(library))
+    assert "TXXX:KEEPME" in ID3(library / track)
+
+    # Catalog stays queryable even though the files changed underneath it.
+    page = call({"id": 5, "method": "catalog_query", "params": {"page_size": 1}},
+                monkeypatch, tmp_path)
+    assert len(page[5]["result"]["items"]) == 1
+
+    undone = call({"id": 6, "method": "undo",
+                   "params": {"operation": applied[4]["result"]["operation"]}},
+                  monkeypatch, tmp_path)
+    assert undone[6]["result"]["restored"] == 1
+    assert (library / track).read_bytes() == original

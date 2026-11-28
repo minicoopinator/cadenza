@@ -74,6 +74,13 @@ def test_search_fts_and_pagination(monkeypatch, tmp_path, library):
     assert filtered["total"] == 4
 
 
+def test_refreshing_several_paths_uses_each_own_file_id(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    paths = [item["path"] for item in store.query({"page_size": 3})["items"]]
+    assert store.refresh_paths(paths)["refreshed"] == 3
+
+
 def test_refresh_paths_preserves_taste_signals(monkeypatch, tmp_path, library):
     store, _ = fresh(monkeypatch, tmp_path, library)
     store.scan()

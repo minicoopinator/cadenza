@@ -272,7 +272,7 @@ class Catalog:
         same = bool(row and row["size"] == stat.st_size
                     and row["mtime_ns"] == stat.st_mtime_ns
                     and row["ctime_ns"] == stat.st_ctime_ns)
-        cursor = db.execute("""
+        db.execute("""
             INSERT INTO files(root_id, path, filename, ext, size, mtime_ns, ctime_ns,
                               seen_ns, missing, added_ns, modified_ns)
             VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
@@ -282,7 +282,9 @@ class Catalog:
                 seen_ns=excluded.seen_ns, missing=0, modified_ns=excluded.modified_ns
         """, (root_id, str(path), path.name, path.suffix.lower(), stat.st_size,
               stat.st_mtime_ns, stat.st_ctime_ns, now, now, now))
-        file_id = cursor.lastrowid if cursor.lastrowid else row["id"]
+        # SQLite's lastrowid is not reliable after ON CONFLICT DO UPDATE; it can
+        # point at an unrelated row inserted earlier in this connection.
+        file_id = db.execute("SELECT id FROM files WHERE path=?", (str(path),)).fetchone()["id"]
         db.execute("DELETE FROM tag_values WHERE file_id=?", (file_id,))
         db.executemany(
             "INSERT INTO tag_values(file_id, field, value, position) VALUES(?, ?, ?, ?)",

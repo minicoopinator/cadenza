@@ -4,7 +4,7 @@ import type {
   BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview, CoverResizeOptions,
   CoverSource, EditResult, HygieneScan, ImageGenerateOptions, ImageModelResult, LibraryData,
   LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState,
-  OperationDetail, Root, ScanReport, TagRow,
+  OperationDetail, PristineApplyResult, PristineScan, Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -189,6 +189,12 @@ export const core = {
   hygieneRemove: (path: string, paths: string[], onProgress?: Progress, onRequest?: RequestId) =>
     call<{ operation: string; removed: string[]; skipped: Record<string, string>; freed: number }>(
       "hygiene_remove", { path, paths }, onProgress, onRequest),
+  pristineScan: (path: string, categories?: string[]) =>
+    call<PristineScan>("pristine_scan", { path, categories }),
+  pristineApply: (
+    path: string, items: Array<{ path: string; frame: string }>, categories?: string[],
+    onProgress?: Progress, onRequest?: RequestId,
+  ) => call<PristineApplyResult>("pristine_apply", { path, items, categories }, onProgress, onRequest),
 
   coverCurrent: (path: string, track: string) => call<CoverCurrentInfo>("cover_current", { path, track }),
   coversGrid: (path: string, tracks: string[]) => call<Record<string, string | null>>("covers_grid", { path, tracks }),

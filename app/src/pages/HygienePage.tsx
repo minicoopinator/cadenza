@@ -1,6 +1,7 @@
 import { CheckCircle2, RefreshCw, Sparkles, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { PristinePanel } from "../components/PristinePanel";
 import { VirtualTable, type Column } from "../components/VirtualTable";
 import { Button, ConfirmDialog, Empty, Glass, formatBytes } from "../components/ui";
 import { core } from "../lib/core";
@@ -19,11 +20,11 @@ export function HygienePage() {
   const [result, setResult] = useState<{ removed: number; freed: number; skipped: number; operation: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [tab, setTab] = useState<"files" | "tags">("files");
 
   const scan = useCallback(async () => {
     if (!root) return;
     setBusy(true);
-    setResult(null);
     try {
       const answer = await core.hygieneScan(root.path, wanted.size === CATEGORIES.length ? undefined : [...wanted]);
       setItems(answer.items);
@@ -74,11 +75,14 @@ export function HygienePage() {
     }
   };
 
-  const toggle = (category: string) => setWanted((value) => {
-    const next = new Set(value);
-    if (next.has(category)) next.delete(category); else next.add(category);
-    return next;
-  });
+  const toggle = (category: string) => {
+    setResult(null);
+    setWanted((value) => {
+      const next = new Set(value);
+      if (next.has(category)) next.delete(category); else next.add(category);
+      return next;
+    });
+  };
 
   if (!root) {
     return <Glass className="grid h-full place-items-center"><Empty icon={<Sparkles className="size-6" />}
@@ -92,39 +96,61 @@ export function HygienePage() {
           <h1 className="flex items-center gap-2 text-[18px] font-semibold"><Sparkles className="size-5 text-accent-hi" />Hygiene</h1>
           <p className="text-[12px] text-muted">Preview clutter first. Every removal is backed up and undoable.</p>
         </div>
-        <div className="ml-auto flex gap-2">
-          <Button icon={<RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />} onClick={() => setRevision((value) => value + 1)}>Rescan</Button>
-          <Button variant="danger" icon={<Trash2 className="size-4" />} disabled={!selected.size}
-            onClick={() => setConfirm(true)}>Remove {selected.size || ""}</Button>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="flex rounded-xl border border-white/10 p-0.5 text-[11.5px]">
+            <button type="button" onClick={() => setTab("files")}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${tab === "files" ? "bg-accent/35 text-text" : "text-muted hover:text-text"}`}>
+              Files
+            </button>
+            <button type="button" onClick={() => setTab("tags")}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 transition ${tab === "tags" ? "bg-accent/35 text-text" : "text-muted hover:text-text"}`}>
+              Tag frames
+            </button>
+          </div>
+          {tab === "files" && (
+            <>
+              <Button icon={<RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />} onClick={() => { setResult(null); setRevision((value) => value + 1); }}>Rescan</Button>
+              <Button variant="danger" icon={<Trash2 className="size-4" />} disabled={!selected.size}
+                onClick={() => setConfirm(true)}>Remove {selected.size || ""}</Button>
+            </>
+          )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        {CATEGORIES.map((category) => (
-          <button key={category} type="button" onClick={() => toggle(category)}
-            className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11.5px] transition ${wanted.has(category) ? "border-accent-hi/50 bg-accent/25 text-text" : "border-white/10 bg-white/[.03] text-faint hover:text-text"}`}>
-            {HYGIENE_LABELS[category]}
-          </button>
-        ))}
-        <span className="ml-auto text-[11.5px] text-muted">{items.length} item{items.length === 1 ? "" : "s"} · {formatBytes(items.reduce((sum, item) => sum + item.size, 0))}</span>
-      </div>
+      {tab === "files" ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CATEGORIES.map((category) => (
+              <button key={category} type="button" onClick={() => toggle(category)}
+                className={`cursor-pointer rounded-full border px-2.5 py-1 text-[11.5px] transition ${wanted.has(category) ? "border-accent-hi/50 bg-accent/25 text-text" : "border-white/10 bg-white/[.03] text-faint hover:text-text"}`}>
+                {HYGIENE_LABELS[category]}
+              </button>
+            ))}
+            <span className="ml-auto text-[11.5px] text-muted">{items.length} item{items.length === 1 ? "" : "s"} · {formatBytes(items.reduce((sum, item) => sum + item.size, 0))}</span>
+          </div>
 
-      {result && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-good/25 bg-good/[.08] px-3 py-2 text-[12px]">
-          <CheckCircle2 className="size-4 text-good" />
-          <span>Removed {result.removed}, freed {formatBytes(result.freed)}{result.skipped ? `, skipped ${result.skipped}` : ""}</span>
-          <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => void undo()}>Undo</Button>
+          {result && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-good/25 bg-good/[.08] px-3 py-2 text-[12px]">
+              <CheckCircle2 className="size-4 text-good" />
+              <span>Removed {result.removed}, freed {formatBytes(result.freed)}{result.skipped ? `, skipped ${result.skipped}` : ""}</span>
+              <Button size="sm" icon={<Undo2 className="size-3.5" />} onClick={() => void undo()}>Undo</Button>
+            </div>
+          )}
+
+          <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-white/[.08]">
+            <VirtualTable rows={items} columns={columns} rowId={(item) => item.path} selected={selected} onSelect={setSelected}
+              empty={<Empty icon={<Sparkles className="size-6" />} title="Nothing to clean" hint={busy ? "Scanning…" : "No clutter found in this folder. Music, covers and playlists are never listed."} />} />
+          </div>
         </div>
+      ) : (
+        <PristinePanel root={root.path} />
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-white/[.08]">
-        <VirtualTable rows={items} columns={columns} rowId={(item) => item.path} selected={selected} onSelect={setSelected}
-          empty={<Empty icon={<Sparkles className="size-6" />} title="Nothing to clean" hint={busy ? "Scanning…" : "No clutter found in this folder. Music, covers and playlists are never listed."} />} />
-      </div>
-
-      <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Remove selected items?"
-        body={`${selected.size} item${selected.size === 1 ? "" : "s"} will be moved to a backup on this computer. You can undo the whole batch from the activity center.`}
-        confirm="Remove" danger onConfirm={() => void remove()} />
+      {tab === "files" && (
+        <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Remove selected items?"
+          body={`${selected.size} item${selected.size === 1 ? "" : "s"} will be moved to a backup on this computer. You can undo the whole batch from the activity center.`}
+          confirm="Remove" danger onConfirm={() => void remove()} />
+      )}
     </Glass>
   );
 }

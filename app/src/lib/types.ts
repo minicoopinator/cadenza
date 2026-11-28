@@ -192,6 +192,24 @@ export interface HygieneScan {
   items: HygieneItem[];
 }
 
+export interface PristineItem {
+  path: string;
+  frame: string;
+  category: string;
+  value: string;
+}
+
+export interface PristineScan {
+  items: PristineItem[];
+}
+
+export interface PristineApplyResult {
+  operation: string;
+  changed: string[];
+  removed: PristineItem[];
+  skipped: Record<string, string>;
+}
+
 export interface PlaylistSummary {
   relative: string;
   name: string;
@@ -236,4 +254,9 @@ export const TAG_LABELS: Record<TagField, string> = {
 export const HYGIENE_LABELS: Record<string, string> = {
   system: "OS metadata", temp: "Temporary files", clutter: "Rip logs and clutter",
   orphan_lyrics: "Orphan lyrics", empty_dirs: "Empty folders",
+};
+
+export const PRISTINE_LABELS: Record<string, string> = {
+  source: "Download source", website: "Website links",
+  downloader: "Downloader names", spam: "Promotional text", empty: "Empty frames",
 };

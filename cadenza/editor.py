@@ -527,6 +527,32 @@ def operation_details(backup_root=None):
     return operations.operation_details(backup_root)
 
 
+def operation_paths(operation=None, backup_root=None):
+    """Absolute paths an operation can restore, for a targeted catalog refresh."""
+    backup_root = Path(backup_root) if backup_root else default_backup_root()
+    try:
+        operation = safe_operation(operation) if operation is not None else None
+    except PathEscape:
+        return []
+    operations = list_operations(backup_root)
+    operation = operation or (operations[-1] if operations else None)
+    if not operation:
+        return []
+    try:
+        manifest = json.loads((backup_root / operation / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    root = Path(manifest["root"])
+    paths = []
+    for item in manifest["files"] + manifest.get("replaced_covers", []):
+        try:
+            target, _ = safe_relative(root, item["path"], "backup path")
+        except PathEscape:
+            continue
+        paths.append(str(target))
+    return paths
+
+
 def undo(operation=None, backup_root=None):
     """Restore the files an operation changed. Defaults to the most recent one."""
     backup_root = Path(backup_root) if backup_root else default_backup_root()

@@ -17,7 +17,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import __version__, ai_art, catalog, cleanup, core, editor, lyrics, playlists
+from . import __version__, ai_art, catalog, cleanup, core, editor, lyrics, playlists, pristine
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -263,13 +263,16 @@ def bulk_resize_covers(params, emit):
 
 @method(heavy=True)
 def undo(params, emit):
+    paths = editor.operation_paths(params.get("operation"))
     try:
         restored = editor.undo(params.get("operation"))
     except editor.EditError as error:
         raise RpcError(str(error), "nothing") from error
-    detail = editor.operation_details()
-    if detail:
-        catalog.Catalog().refresh_paths([])
+    if restored:
+        try:
+            catalog.Catalog().refresh_paths(paths)
+        except Exception as error:  # the files are already restored
+            emit(f"Catalog refresh skipped: {error}")
     return {"restored": restored}
 
 
@@ -406,6 +409,28 @@ def hygiene_remove(params, emit):
         result = cleanup.remove(params["path"], params.get("paths", []))
     except editor.EditError as error:
         raise RpcError(str(error), "cleanup") from error
+    return result
+
+
+@method(heavy=True)
+def pristine_scan(params, emit):
+    """Preview downloader, website and spam frames; nothing is changed."""
+    return {"items": pristine.scan(params["path"], params.get("categories"))}
+
+
+@method(heavy=True)
+def pristine_apply(params, emit):
+    """Back up, verify and remove only frames from a fresh pristine scan."""
+    try:
+        result = pristine.apply(params["path"], params.get("items", []),
+                                params.get("categories"))
+    except editor.EditError as error:
+        raise RpcError(str(error), "edit") from error
+    try:
+        catalog.Catalog().refresh_paths(
+            [str(Path(params["path"]).resolve() / path) for path in result["changed"]])
+    except Exception as error:  # the files are already changed and backed up
+        emit(f"Catalog refresh skipped: {error}")
     return result
 
 
