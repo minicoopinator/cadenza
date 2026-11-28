@@ -252,6 +252,10 @@ def rebuild(store=None, emit=None, external=True):
               edge["confidence"], edge["source"], edge["source_url"], edge["evidence"],
               edge["license"], edge["attribution"], edge["fetched_ns"],
               edge["user_confirmed"], edge["user_hidden"]) for edge in edges.values()])
+        # Old nodes from deleted/moved files otherwise survive in search results
+        # and summary counts even though no edge can reach them.
+        db.execute("DELETE FROM graph_nodes WHERE id NOT IN "
+                   "(SELECT from_id FROM graph_edges UNION SELECT to_id FROM graph_edges)")
         db.execute("""
             UPDATE graph_nodes SET degree = (
                 SELECT COUNT(DISTINCT CASE WHEN graph_edges.from_id=graph_nodes.id
@@ -266,8 +270,9 @@ def rebuild(store=None, emit=None, external=True):
                            WHERE graph_edges.from_id=graph_nodes.id
                               OR graph_edges.to_id=graph_nodes.id), 0)), 3)
         """)
+        stored_nodes = db.execute("SELECT COUNT(*) FROM graph_nodes").fetchone()[0]
         db.commit()
-    return {"nodes": len(nodes), "edges": len(edges)}
+    return {"nodes": stored_nodes, "edges": len(edges)}
 
 
 def _external_edges(store, artist_node, add_node, add_edge):
@@ -344,7 +349,16 @@ def summary(store=None):
         kinds = [dict(row) for row in db.execute(
             "SELECT kind, COUNT(*) AS count FROM graph_nodes GROUP BY kind "
             "ORDER BY count DESC, kind")]
-    return {"nodes": nodes, "edges": edges, "hidden": hidden, "sources": sources, "kinds": kinds}
+    # Header counts must describe data the canvas can actually traverse: hidden
+    # edges and orphan nodes are stored but deliberately not shown.
+    graph = adjacency(store)
+    edge_ids = {edge["id"] for links in graph.values() for _, edge in links}
+    visible_nodes = set(graph)
+    for links in graph.values():
+        visible_nodes.update(target for target, _ in links)
+    return {"nodes": nodes, "edges": edges, "hidden": hidden, "sources": sources,
+            "kinds": kinds, "visible_nodes": len(visible_nodes),
+            "visible_edges": len(edge_ids)}
 
 
 def resolve(store, value, kind=None):
@@ -380,7 +394,7 @@ def _allowed(source, mode):
     return True
 
 
-def adjacency(store, mode="mixed", exclude_disliked=True):
+def adjacency(store, mode="mixed", exclude_disliked=False):
     if mode not in MODES:
         raise GraphError(f"unknown path mode: {mode}")
     with store.connection() as db:
@@ -434,11 +448,35 @@ def neighbors(store, node, depth=1, mode="mixed", limit=MAX_NEIGHBORS):
         placeholders = ",".join("?" for _ in found)
         nodes = [dict(row) for row in db.execute(
             f"SELECT * FROM graph_nodes WHERE id IN ({placeholders}) ORDER BY id", list(found))]
+    nodes.sort(key=lambda item: (item["id"] != start, item["id"]))
     for item in nodes:
         item["hops"] = found[item["id"]]
+    visible = nodes[:max(1, min(200, int(limit or MAX_NEIGHBORS)))]
+    visible_ids = {item["id"] for item in visible}
+    linked_edges = [edge for edge in edges
+                    if edge["from_id"] in visible_ids and edge["to_id"] in visible_ids]
+    if len(linked_edges) > 250:
+        # A plain slice can leave later visible nodes unattached on the canvas.
+        by_node = defaultdict(list)
+        for edge in linked_edges:
+            by_node[edge["from_id"]].append(edge)
+            by_node[edge["to_id"]].append(edge)
+        chosen, seen = [], set()
+        for item in visible:
+            for edge in by_node.get(item["id"], []):
+                if edge["id"] not in seen:
+                    chosen.append(edge)
+                    seen.add(edge["id"])
+                    break
+        for edge in linked_edges:
+            if len(chosen) >= 250:
+                break
+            if edge["id"] not in seen:
+                chosen.append(edge)
+                seen.add(edge["id"])
+        linked_edges = chosen[:250]
     return {"node": start, "mode": mode, "depth": depth,
-            "nodes": nodes[:max(1, min(200, int(limit or MAX_NEIGHBORS)))],
-            "edges": edges[:250], "total": len(found) - 1}
+            "nodes": visible, "edges": linked_edges, "total": len(found) - 1}
 
 
 def degrees(store, node, depth=3, mode="mixed"):
@@ -497,7 +535,7 @@ def paths(store, from_node, to_node, options=None):
     limit = max(1, min(MAX_PATHS, int(options.get("limit") or 3)))
     source = resolve(store, from_node)
     target = resolve(store, to_node)
-    graph = adjacency(store, mode, exclude_disliked=options.get("exclude_disliked", True))
+    graph = adjacency(store, mode, exclude_disliked=options.get("exclude_disliked", False))
     if source["id"] not in graph and target["id"] not in graph:
         return {"from": source, "to": target, "mode": mode, "paths": [],
                 "message": "No visible edges for this mode. Rebuild the graph first."}
@@ -515,17 +553,21 @@ def paths(store, from_node, to_node, options=None):
             detail = [dict(row) for row in db.execute(
                 f"SELECT * FROM graph_edges WHERE id IN ({placeholders})", edge_ids)]
             labels = []
+            disliked_nodes = []
             for node_id in node_ids:
-                row = db.execute("SELECT name FROM graph_nodes WHERE id=?", (node_id,)).fetchone()
+                row = db.execute("SELECT name, disliked FROM graph_nodes WHERE id=?",
+                                 (node_id,)).fetchone()
                 fallback = (source["name"] if node_id == source["id"]
                             else target["name"] if node_id == target["id"] else node_id)
                 labels.append(row["name"] if row and row["name"] else fallback)
+                disliked_nodes.append(bool(row["disliked"]) if row else False)
         by_id = {row["id"]: row for row in detail}
         ordered = [by_id[step[2]] for step in steps if step[2] in by_id]
         chips = []
         for edge in ordered:
             chips.extend([edge["relation"].replace("_", " "), edge["source"]])
         result.append({"nodes": node_ids, "labels": labels,
+                       "disliked_nodes": disliked_nodes,
                        "edges": ordered, "hops": len(steps), "cost": round(cost, 3),
                        "chips": list(dict.fromkeys(chips)),
                        "sources": list(dict.fromkeys(edge["source"] for edge in ordered))})

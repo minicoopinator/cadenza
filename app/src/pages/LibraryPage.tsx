@@ -60,7 +60,7 @@ function saveJson(key: string, value: unknown) {
 function CompactTrackList({ tracks, onPlay, onLike, onSelect }: {
   tracks: Track[];
   onPlay: (track: Track) => void;
-  onLike: (track: Track) => void;
+  onLike: (track: Track, liked: boolean | null) => void;
   onSelect?: (track: Track) => void;
 }) {
   return (
@@ -79,7 +79,8 @@ function CompactTrackList({ tracks, onPlay, onLike, onSelect }: {
             <div className="truncate text-[11px] text-muted">{track.artist} · {track.album}</div>
           </div>
           <span className="shrink-0 text-[11px] tabular-nums text-faint">{formatDuration(track.duration_ms ?? 0)}</span>
-          <LikeButton liked={track.liked} onToggle={() => onLike(track)} label={`Like ${track.title}`} />
+          <LikeButton liked={track.liked} onSet={(value) => onLike(track, value)}
+            label={track.title || track.relative.split("/").pop() || "track"} />
         </div>
       ))}
       {tracks.length === 0 && <div className="py-3 text-center text-[11.5px] text-faint">Nothing here yet.</div>}
@@ -113,6 +114,7 @@ export function LibraryPage() {
   const [groupSelection, setGroupSelection] = useState<Set<string>>(new Set());
   const [groupFilter, setGroupFilter] = useState<GroupFilter | null>(null);
   const [likedOnly, setLikedOnly] = useState(false);
+  const [dislikedOnly, setDislikedOnly] = useState(false);
   const [coverOnly, setCoverOnly] = useState(false);
   const [lyricsOnly, setLyricsOnly] = useState(false);
   const [ratingMin, setRatingMin] = useState<number | null>(null);
@@ -172,12 +174,14 @@ export function LibraryPage() {
     library_kind: libraryKind,
     root_id: rootId ?? undefined,
     liked: likedOnly ? true : undefined,
+    disliked: dislikedOnly ? true : undefined,
     has_cover: coverOnly ? true : undefined,
     has_lyrics: lyricsOnly ? true : undefined,
     rating_min: ratingMin ?? undefined,
     min_plays: minPlays ?? undefined,
     ...(view === "tracks" && groupFilter ? groupFilter : {}),
-  }), [query, libraryKind, rootId, likedOnly, coverOnly, lyricsOnly, ratingMin, minPlays, groupFilter, view]);
+  }), [query, libraryKind, rootId, likedOnly, dislikedOnly, coverOnly, lyricsOnly,
+    ratingMin, minPlays, groupFilter, view]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -271,10 +275,11 @@ export function LibraryPage() {
     setInspectorTab("art");
   }, [selectGroup, setInspectorTab]);
 
-  const setLiked = useCallback(async (track: Track, liked: boolean) => {
+  const setLiked = useCallback(async (track: Track, liked: boolean | null) => {
     try {
-      await core.trackFeedback(track.path, { liked });
-      const next = { ...track, liked: liked ? 1 : 0 };
+      await core.trackFeedback(track.path, liked === null
+        ? { clear_liked: true } : { liked });
+      const next = { ...track, liked: liked === null ? null : liked ? 1 : 0 };
       setRows((current) => current.map((row) => row.path === track.path ? next : row));
       syncSelection([next]);
       setRevision((value) => value + 1);
@@ -392,9 +397,9 @@ export function LibraryPage() {
       render: (row) => <RatingStars value={row.rating} onChange={(value) => void writeRatings([row], value)} />,
     },
     {
-      key: "liked", header: "Like", width: "44px", sortKey: "likes",
-      render: (row) => <LikeButton liked={row.liked} onToggle={() => void setLiked(row, !row.liked)}
-        label={`${row.liked ? "Unlike" : "Like"} ${row.title}`} />,
+      key: "liked", header: "Taste", width: "72px", sortKey: "likes",
+      render: (row) => <LikeButton liked={row.liked} onSet={(value) => void setLiked(row, value)}
+        label={row.title || row.relative.split("/").pop() || "track"} />,
     },
     {
       key: "time", header: "Time", width: "68px", align: "right", sortKey: "duration",
@@ -446,11 +451,11 @@ export function LibraryPage() {
 
   const totalCount = grouped ? groupTotal : total;
   const letterCounts = new Map(letters.map((item) => [item.letter, item.count]));
-  const activeFilters = [likedOnly, coverOnly, lyricsOnly, ratingMin !== null, minPlays !== null]
-    .filter(Boolean).length;
+  const activeFilters = [likedOnly, dislikedOnly, coverOnly, lyricsOnly,
+    ratingMin !== null, minPlays !== null].filter(Boolean).length;
   const hasFilter = Boolean(query || initial || groupFilter || activeFilters);
   const clearFilters = () => {
-    setLikedOnly(false); setCoverOnly(false); setLyricsOnly(false);
+    setLikedOnly(false); setDislikedOnly(false); setCoverOnly(false); setLyricsOnly(false);
     setRatingMin(null); setMinPlays(null); setGroupFilter(null); setInitial(null); setPage(1);
   };
   const sorts = grouped ? GROUP_SORTS : TRACK_SORTS;
@@ -507,7 +512,8 @@ export function LibraryPage() {
             ))}
             <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
             {([
-              ["Liked", likedOnly, () => setLikedOnly((value) => !value)],
+              ["Liked", likedOnly, () => { setLikedOnly((value) => !value); setDislikedOnly(false); }],
+              ["Disliked", dislikedOnly, () => { setDislikedOnly((value) => !value); setLikedOnly(false); }],
               ["Covers", coverOnly, () => setCoverOnly((value) => !value)],
               ["Lyrics", lyricsOnly, () => setLyricsOnly((value) => !value)],
             ] as Array<[string, boolean, () => void]>).map(([label, active, toggle]) => (
@@ -596,8 +602,10 @@ export function LibraryPage() {
 
         {filtersOpen && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[.08] bg-white/[.025] p-2.5">
-            <button type="button" aria-pressed={likedOnly} onClick={() => { setLikedOnly((value) => !value); setPage(1); }}
+            <button type="button" aria-pressed={likedOnly} onClick={() => { setLikedOnly((value) => !value); setDislikedOnly(false); setPage(1); }}
               className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11.5px] ${likedOnly ? "bg-pink-500/25 text-pink-300" : "bg-white/[.06] text-muted hover:text-text"}`}>Liked only</button>
+            <button type="button" aria-pressed={dislikedOnly} onClick={() => { setDislikedOnly((value) => !value); setLikedOnly(false); setPage(1); }}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11.5px] ${dislikedOnly ? "bg-red-500/25 text-red-300" : "bg-white/[.06] text-muted hover:text-text"}`}>Disliked only</button>
             <button type="button" aria-pressed={coverOnly} onClick={() => { setCoverOnly((value) => !value); setPage(1); }}
               className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11.5px] ${coverOnly ? "bg-accent/35 text-text" : "bg-white/[.06] text-muted hover:text-text"}`}>Has cover</button>
             <button type="button" aria-pressed={lyricsOnly} onClick={() => { setLyricsOnly((value) => !value); setPage(1); }}
@@ -741,14 +749,14 @@ export function LibraryPage() {
                 <SectionHeader icon={<Sparkles className="size-4" />} title="Most played" detail="Taste signals stay local" />
                 <CompactTrackList tracks={highlights?.most_played ?? []}
                   onPlay={(track) => queueTracks([track])}
-                  onLike={(track) => void setLiked(track, !track.liked)}
+                  onLike={(track, liked) => void setLiked(track, liked)}
                   onSelect={(track) => { setSelection([track]); setInspectorTab("details"); }} />
               </section>
               <section className="rounded-xl border border-white/[.08] bg-white/[.02] p-3">
                 <SectionHeader icon={<RefreshCw className="size-4" />} title="Recently played" detail="Your listening history" />
                 <CompactTrackList tracks={highlights?.recently_played ?? []}
                   onPlay={(track) => queueTracks([track])}
-                  onLike={(track) => void setLiked(track, !track.liked)}
+                  onLike={(track, liked) => void setLiked(track, liked)}
                   onSelect={(track) => { setSelection([track]); setInspectorTab("details"); }} />
               </section>
             </div>

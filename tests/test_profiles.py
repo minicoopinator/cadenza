@@ -2,6 +2,8 @@ import io
 import json
 import time
 
+from mutagen.id3 import ID3, TPE2
+
 from cadenza import catalog, metadata, rpc
 
 
@@ -62,6 +64,32 @@ def test_album_and_track_profiles(monkeypatch, tmp_path, library):
     assert not missing["ok"] and missing["error"]["code"] == "catalog"
 
 
+def test_compilation_profile_matches_album_artist_credit(monkeypatch, tmp_path, library):
+    prepare(monkeypatch, tmp_path, library)
+    store = catalog.Catalog()
+    first = store.query({"page_size": 1})["items"][0]
+    album_tracks = store.query({"album": first["album"], "page_size": 100})["items"]
+    for item in album_tracks:
+        tags = ID3(item["path"])
+        tags.delall("TPE2")
+        tags.add(TPE2(encoding=3, text=["Various Artists"]))
+        tags.save()
+    store.refresh_paths([item["path"] for item in album_tracks])
+
+    result = call({"id": 3, "method": "album_profile",
+                   "params": {"artist": "Various Artists", "album": first["album"]}},
+                  monkeypatch, tmp_path)[3]["result"]
+    assert result["compilation"] is True
+    assert result["album_artist"] == "Various Artists"
+    assert len(result["tracks"]) == 4
+    assert len(result["local_tracks"]) == 4
+
+    artist = call({"id": 4, "method": "artist_profile",
+                   "params": {"artist": "Various Artists"}}, monkeypatch, tmp_path)[4]["result"]
+    assert len(artist["albums"]) == 1
+    assert len(artist["top_tracks"]) == 4
+
+
 def test_cached_provenance_feeds_missing_releases_and_corrections(monkeypatch, tmp_path, library):
     prepare(monkeypatch, tmp_path, library)
     monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
@@ -93,6 +121,9 @@ def test_cached_provenance_feeds_missing_releases_and_corrections(monkeypatch, t
     assert result["bio"] == "Cached biography"
     assert result["sources"][0]["source"] == "MusicBrainz"
     assert [item["title"] for item in result["missing_releases"]] == ["Missing Album"]
+    assert result["discography"][0]["in_library"] is True
+    assert result["discography"][0]["library_artist"] == "Alice Ash"
+    assert result["discography"][1]["in_library"] is False
     assert result["corrections"], "canonical alias should produce preview-only suggestions"
     assert {item["field"] for item in result["corrections"]} == {"artist", "albumartist"}
     assert all(item["to"] == "Alice Ash Official" for item in result["corrections"])

@@ -1,6 +1,6 @@
 import clsx from "clsx";
-import { Disc3, Heart, ListMusic, Maximize2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
-import { useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { Disc3, Heart, ListMusic, Maximize2, Pause, Play, SkipBack, SkipForward, ThumbsDown, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { useTrackCovers } from "../lib/covers";
 import { core } from "../lib/core";
@@ -79,12 +79,21 @@ export function PlayerBar() {
   const covers = useTrackCovers(track ? [track] : []);
   const cover = track ? covers[track.path] : null;
   const native = settings.playback === "native";
+  const [likedOverride, setLikedOverride] = useState<Record<string, number | null>>({});
+  const liked = track ? likedOverride[track.path] ?? track.liked : null;
 
   const feedback = useCallback((signals: {
-    played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean;
+    played?: boolean; skipped?: boolean; liked?: boolean | null;
+    favorite?: boolean; clear_liked?: boolean;
   }) => {
     if (!track) return;
-    void core.trackFeedback(track.path, signals).catch(() => {});
+    const path = track.path;
+    void core.trackFeedback(path, signals).then(() => {
+      if (signals.clear_liked || signals.liked !== undefined) {
+        const value = signals.clear_liked ? null : signals.liked ? 1 : 0;
+        setLikedOverride((current) => ({ ...current, [path]: value }));
+      }
+    }).catch(() => {});
   }, [track?.path]);
 
   const cacheKey = (path: string, current = useStore.getState().settings) =>
@@ -533,11 +542,19 @@ export function PlayerBar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        <button type="button" aria-label="Like" title="Like this track"
-          onClick={() => { feedback({ liked: track?.liked !== 1 }); toast.success("Taste saved"); }}
-          className={clsx("grid size-9 cursor-pointer place-items-center rounded-lg transition hover:bg-white/10",
-            track?.liked === 1 ? "text-pink-400" : "text-muted")}>
-          <Heart className={clsx("size-4", track?.liked === 1 && "fill-current")} />
+        <button type="button" aria-label={liked === 1 ? "Unlike" : "Like"} title="Like this track"
+          aria-pressed={liked === 1}
+          onClick={() => { if (liked === 1) feedback({ clear_liked: true }); else feedback({ liked: true }); toast.success("Taste saved"); }}
+          className={clsx("grid size-8 cursor-pointer place-items-center rounded-lg transition hover:bg-white/10",
+            liked === 1 ? "text-pink-400" : "text-muted")}>
+          <Heart className={clsx("size-4", liked === 1 && "fill-current")} />
+        </button>
+        <button type="button" aria-label={liked === 0 ? "Undislike" : "Dislike"} title="Dislike this track"
+          aria-pressed={liked === 0}
+          onClick={() => { if (liked === 0) feedback({ clear_liked: true }); else feedback({ liked: false }); toast.success("Taste saved"); }}
+          className={clsx("grid size-8 cursor-pointer place-items-center rounded-lg transition hover:bg-white/10",
+            liked === 0 ? "text-bad" : "text-muted")}>
+          <ThumbsDown className={clsx("size-4", liked === 0 && "fill-current")} />
         </button>
         <button type="button" aria-label="Previous" disabled={currentIndex <= 0}
           onClick={() => useStore.getState().previous()} className="control-icon">

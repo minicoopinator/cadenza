@@ -7,7 +7,7 @@ import "@xyflow/react/dist/style.css";
 import clsx from "clsx";
 import {
   ArrowDown, ArrowUp, Disc3, EyeOff, FileAudio, GitFork, Info, Link2, ListMusic, Music2,
-  Network, Pin, Play, Plus, RefreshCw, Save, Search, StickyNote, Tags, Trash2,
+  Network, Pin, Play, Plus, RefreshCw, Save, Search, StickyNote, Tags, ThumbsDown, Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -79,6 +79,11 @@ function MapNodeCard({ data, selected }: NodeProps<MapFlowNode>) {
             <span>{node.kind}</span>
             {node.local_track_count > 0 && <span>· {node.local_track_count} local</span>}
             {node.degree > 0 && <span>· d{node.degree}</span>}
+            {Boolean(node.disliked) && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-bad/15 px-1 py-0.5 text-bad">
+                <ThumbsDown className="size-2.5" /> disliked
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -182,6 +187,7 @@ function MapWorkspace() {
   const [linkEvidence, setLinkEvidence] = useState("");
   const [confirmReplace, setConfirmReplace] = useState(false);
   const requestRef = useRef<number | null>(null);
+  const seededRef = useRef(false);
 
   const refreshSummary = useCallback(async () => {
     try { setSummary(await core.graphSummary()); } catch (error) { toast.error((error as Error).message); }
@@ -226,6 +232,23 @@ function MapWorkspace() {
       setBusy(false);
     }
   }, [focus, depth, mode, from]);
+
+  const seedCanvas = useCallback(async () => {
+    try {
+      const result = await core.graphSearch({ q: "", limit: 12 });
+      const node = result.items.find((item) => item.kind === "artist" && item.local_track_count > 0)
+        ?? result.items[0];
+      if (node) await expand(node.id);
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }, [expand]);
+
+  useEffect(() => {
+    if (seededRef.current) return;
+    seededRef.current = true;
+    void seedCanvas();
+  }, [seedCanvas]);
 
   const flowNodes = useMemo<MapFlowNode[]>(() => {
     if (!neighbors) return [];
@@ -289,7 +312,8 @@ function MapWorkspace() {
       toast.success(`Graph rebuilt: ${result.nodes} nodes, ${result.edges} edges`);
       setRevision((value) => value + 1);
       await refreshSummary();
-      if (focus) await expand(focus);
+      if (focus && neighbors?.nodes.some((node) => node.id === focus)) await expand(focus);
+      else await seedCanvas();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -440,7 +464,9 @@ function MapWorkspace() {
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-semibold">Music Map</div>
             <div className="text-[10px] text-faint">
-              {summary ? `${summary.nodes.toLocaleString()} nodes · ${summary.edges.toLocaleString()} edges · ${summary.hidden} hidden` : "Loading catalog graph…"}
+              {summary
+                ? `${summary.visible_nodes.toLocaleString()} visible nodes · ${summary.visible_edges.toLocaleString()} visible edges · ${summary.hidden} hidden`
+                : "Loading catalog graph…"}
             </div>
           </div>
           <Tip text="Rebuild local and cached edges"><Button size="sm" variant="subtle"
@@ -665,6 +691,9 @@ function MapWorkspace() {
                 <div className="flex items-center gap-2 text-[11px] font-semibold">
                   <span>Path {index + 1}</span>
                   <span className="text-faint">· {path.hops} hops</span>
+                  {path.disliked_nodes?.some(Boolean) && (
+                    <span className="rounded bg-bad/15 px-1.5 py-0.5 text-[9px] text-bad">disliked</span>
+                  )}
                   <span className="ml-auto text-[9px] text-faint">cost {path.cost}</span>
                 </div>
                 <div className="mt-1 truncate text-[10px] text-muted"

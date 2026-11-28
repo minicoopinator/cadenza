@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Disc3, ExternalLink, Heart, Play, Sparkles, Star, UserRound } from "lucide-react";
+import { Disc3, ExternalLink, Heart, Play, Sparkles, Star, ThumbsDown, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTrackCovers } from "../lib/covers";
 import type { LibraryGroup, PlayableTrack } from "../lib/types";
@@ -35,20 +35,43 @@ export function RatingStars({ value, onChange, max = 5 }: {
   );
 }
 
-export function LikeButton({ liked, onToggle, label = "Like" }: {
+export function LikeButton({ liked, onToggle, onSet, label = "track" }: {
   liked: number | null | undefined;
-  onToggle: () => void;
+  onToggle?: () => void;
+  onSet?: (liked: boolean | null) => void;
   label?: string;
 }) {
-  const active = Boolean(liked);
+  const active = liked === 1;
+  const disliked = liked === 0;
+  const tone = "grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition hover:bg-white/10";
+  if (onSet) {
+    return (
+      <span className="inline-flex shrink-0 items-center">
+        <button type="button" aria-label={active ? `Unlike ${label}` : `Like ${label}`}
+          aria-pressed={active} onClick={(event) => { event.stopPropagation(); onSet(active ? null : true); }}
+          className={clsx(tone, active ? "text-pink-400" : "text-faint hover:text-text")}>
+          <Heart className={clsx("size-3.5", active && "fill-current")} />
+        </button>
+        <button type="button" aria-label={disliked ? `Undislike ${label}` : `Dislike ${label}`}
+          aria-pressed={disliked} onClick={(event) => { event.stopPropagation(); onSet(disliked ? null : false); }}
+          className={clsx(tone, disliked ? "text-bad" : "text-faint hover:text-text")}>
+          <ThumbsDown className={clsx("size-3.5", disliked && "fill-current")} />
+        </button>
+      </span>
+    );
+  }
   return (
-    <button type="button" aria-label={label} aria-pressed={active}
-      onClick={(event) => { event.stopPropagation(); onToggle(); }}
-      className={clsx("grid size-6 shrink-0 cursor-pointer place-items-center rounded-md transition hover:bg-white/10",
-        active ? "text-pink-400" : "text-faint hover:text-text")}>
-      <Heart className={clsx("size-3.5", active && "fill-current")} />
+    <button type="button" aria-label={label} aria-pressed={Boolean(liked)}
+      onClick={(event) => { event.stopPropagation(); onToggle?.(); }}
+      className={clsx(tone, Boolean(liked) ? "text-pink-400" : "text-faint hover:text-text")}>
+      <Heart className={clsx("size-3.5", Boolean(liked) && "fill-current")} />
     </button>
   );
+}
+
+function isCompilationGroup(group: LibraryGroup) {
+  return ["various artists", "various", "compilation"].includes(
+    String(group.artist || "").trim().toLowerCase());
 }
 
 function rootPathFor(group: LibraryGroup) {
@@ -105,8 +128,13 @@ export function GroupGrid({ groups, kind, columns, selected, onSelect, onActivat
               </div>
               <div className="space-y-1 p-3">
                 <div className="truncate text-[13px] font-semibold" title={group.name}>{group.name}</div>
-                <div className="truncate text-[11.5px] text-muted" title={group.artist}>
-                  {kind === "artists" ? `${group.album_count} album${group.album_count === 1 ? "" : "s"}` : group.artist}
+                <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted">
+                  <span className="min-w-0 truncate" title={group.artist}>
+                    {kind === "artists" ? `${group.album_count} album${group.album_count === 1 ? "" : "s"}` : group.artist}
+                  </span>
+                  {kind === "albums" && isCompilationGroup(group) && (
+                    <span className="shrink-0 rounded-full bg-warn/15 px-1.5 py-0.5 text-[9px] text-warn">Compilation</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-faint">
                   <span>{group.track_count} tracks</span>
@@ -151,8 +179,9 @@ export function GroupList({ groups, kind, selected, onSelect, onActivate, onMeta
   const covers = useGroupCovers(groups, kind);
   return (
     <div className="scroll min-h-0 flex-1 overflow-y-auto p-2">
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_80px_90px] gap-2 px-2 pb-2 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
-        <span>Name</span><span>{kind === "albums" ? "Artist" : "Albums"}</span><span className="text-right">Tracks</span><span className="text-right">Added</span>
+      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_64px_82px_52px] gap-2 px-2 pb-2 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+        <span>Name</span><span>{kind === "albums" ? "Artist" : "Albums"}</span>
+        <span className="text-right">Tracks</span><span className="text-right">Added</span><span />
       </div>
       {groups.map((group) => {
         const id = `${kind}:${group.artist}:${group.name}`;
@@ -161,17 +190,27 @@ export function GroupList({ groups, kind, selected, onSelect, onActivate, onMeta
           <div key={id} role="button" tabIndex={0} aria-selected={selected.has(id)}
             onClick={() => onSelect(id)} onDoubleClick={() => onActivate(group)}
             onKeyDown={(event) => { if (event.key === "Enter") onActivate(group); }}
-            className={clsx("mb-1 grid cursor-default items-center gap-2 rounded-xl px-2 py-1.5 text-[12.5px] transition",
+            className={clsx("mb-0.5 grid h-11 cursor-default items-center gap-2 rounded-lg px-2 text-[12.5px] transition",
               selected.has(id) ? "bg-accent/35 text-text" : "hover:bg-white/[.06]")}>
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="size-9 shrink-0 overflow-hidden rounded-md bg-white/[.06]">
+              <div className="size-8 shrink-0 overflow-hidden rounded-md bg-white/[.06]">
                 {image ? <img src={image} alt="" className="size-full object-cover" /> : (
                   <div className="grid size-full place-items-center text-faint">
                     {kind === "albums" ? <Disc3 className="size-4" /> : <UserRound className="size-4" />}
                   </div>
                 )}
               </div>
-              <span className="truncate font-medium" title={group.name}>{group.name}</span>
+              <span className="min-w-0 truncate font-medium" title={group.name}>{group.name}</span>
+              {kind === "albums" && isCompilationGroup(group) && (
+                <span className="shrink-0 rounded-full bg-warn/15 px-1.5 py-0.5 text-[9px] text-warn">Compilation</span>
+              )}
+            </div>
+            <span className="truncate text-muted" title={String(kind === "albums" ? group.artist : "")}>
+              {kind === "albums" ? group.artist : group.album_count}
+            </span>
+            <span className="text-right tabular-nums text-muted">{group.track_count}</span>
+            <span className="text-right text-[11px] text-faint">{formatWhen(group.added_ns)}</span>
+            <div className="flex items-center justify-end gap-0.5">
               {onProfile && (
                 <button type="button" aria-label={`Open ${kind === "albums" ? "album" : "artist"} profile for ${group.name}`}
                   title="Open full profile"
@@ -188,9 +227,6 @@ export function GroupList({ groups, kind, selected, onSelect, onActivate, onMeta
                 </button>
               )}
             </div>
-            <span className="truncate text-muted">{kind === "albums" ? group.artist : group.album_count}</span>
-            <span className="text-right tabular-nums text-muted">{group.track_count}</span>
-            <span className="text-right text-[11px] text-faint">{formatWhen(group.added_ns)}</span>
           </div>
         );
       })}

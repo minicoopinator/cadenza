@@ -1,6 +1,9 @@
+import io
 from pathlib import Path
 
 import pytest
+from PIL import Image
+from mutagen.id3 import APIC, ID3
 
 from cadenza import catalog
 
@@ -24,6 +27,56 @@ def test_first_scan_indexes_everything_and_second_scan_reuses(monkeypatch, tmp_p
     assert second["parsed"] == 0
     assert second["reused"] == 12
     assert store.stats()["tracks"] == 12
+
+
+def test_scan_records_folder_and_embedded_cover_presence(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    assert store.query({"page_size": 1})["items"][0]["has_cover"] == 1
+
+    bare = tmp_path / "bare"
+    build(bare, 1, tracks_per_album=1, covers=False)
+    other = tmp_path / "other"
+    monkeypatch.setenv("CADENZA_HOME", str(other / "data"))
+    empty_store = catalog.Catalog()
+    empty_store.add_root(bare, "No covers")
+    empty_store.scan()
+    assert empty_store.query({"page_size": 1})["items"][0]["has_cover"] == 0
+
+    image = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(image, "JPEG")
+    embedded = next(bare.rglob("*.mp3"))
+    tags = ID3(embedded)
+    tags.add(APIC(encoding=3, mime="image/jpeg", type=3, data=image.getvalue()))
+    tags.save()
+    embedded_store = catalog.Catalog()
+    embedded_store.scan()
+    assert embedded_store.query({"page_size": 1})["items"][0]["has_cover"] == 1
+
+
+def test_first_scan_backfills_stale_cover_flags_on_reuse(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    with store.connection() as db:
+        db.execute("UPDATE tracks SET has_cover=0")
+        db.execute("DELETE FROM meta WHERE key LIKE 'cover_presence_v1:%'")
+        db.commit()
+    result = store.scan()
+    assert result["reused"] == 12
+    assert result["covers_backfilled"] == 12
+    assert all(item["has_cover"] == 1
+               for item in store.query({"page_size": 100})["items"])
+
+
+def test_dislike_filter_is_distinct_from_no_opinion(monkeypatch, tmp_path, library):
+    store, _ = fresh(monkeypatch, tmp_path, library)
+    store.scan()
+    path = store.query({"page_size": 1})["items"][0]["path"]
+    store.feedback(path, liked=False)
+    assert store.query({"disliked": True})["total"] == 1
+    assert store.query({"liked": True})["total"] == 0
+    store.feedback(path, clear_liked=True)
+    assert store.query({"disliked": True})["total"] == 0
 
 
 def test_interrupted_scan_keeps_committed_batches(monkeypatch, tmp_path, library):

@@ -32,6 +32,8 @@ def test_rebuild_local_edges_neighbors_and_hidden_edges(monkeypatch, tmp_path, l
     assert result["result"]["edges"] > 0
     summary = call({"id": 4, "method": "graph_summary", "params": {}}, monkeypatch, tmp_path)[4]["result"]
     assert summary["edges"] > 0
+    assert 0 < summary["visible_nodes"] <= summary["nodes"]
+    assert 0 < summary["visible_edges"] <= summary["edges"]
     assert any(item["source"] == "local library" for item in summary["sources"])
     assert any(item["source"] == "local playlist" for item in summary["sources"])
     found = call({"id": 17, "method": "graph_search", "params": {"q": "Alice", "kind": "artist"}},
@@ -54,6 +56,30 @@ def test_rebuild_local_edges_neighbors_and_hidden_edges(monkeypatch, tmp_path, l
     assert hidden_id not in {edge["id"] for edge in after["edges"]}
     call({"id": 8, "method": "graph_rebuild", "params": {"external": False}}, monkeypatch, tmp_path)
     assert call({"id": 9, "method": "graph_summary", "params": {}}, monkeypatch, tmp_path)[9]["result"]["hidden"] >= 1
+
+
+def test_disliked_nodes_stay_visible_with_explicit_badges(monkeypatch, tmp_path, library):
+    paths = prepare(monkeypatch, tmp_path, library)
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    store = catalog.Catalog()
+    store.feedback(paths[1], liked=False)
+    graph.rebuild(store, emit=None, external=False)
+
+    near = call({"id": 24, "method": "graph_neighbors",
+                 "params": {"node": "Alice Ash", "depth": 2}}, monkeypatch, tmp_path)[24]["result"]
+    disliked = [item for item in near["nodes"] if item["disliked"]]
+    assert disliked, "disliked relationships must remain visible on the map"
+    edges = {edge["id"] for edge in near["edges"]}
+    assert edges, "visible nodes must keep their connecting edges"
+    node_ids = {item["id"] for item in near["nodes"]}
+    assert all(edge["from_id"] in node_ids and edge["to_id"] in node_ids
+               for edge in near["edges"]), "returned edges must match returned nodes"
+
+    found = call({"id": 25, "method": "graph_path",
+                  "params": {"from_node": "Alice Ash", "to_node": disliked[0]["id"],
+                             "max_depth": 6}}, monkeypatch, tmp_path)[25]["result"]
+    assert found["paths"]
+    assert any(True in path["disliked_nodes"] for path in found["paths"])
 
 
 def test_degrees_and_weighted_paths_respect_modes(monkeypatch, tmp_path, library):

@@ -342,7 +342,9 @@ def _artist_search(name, progress):
                 {"title": str(item.get("title") or ""),
                  "year": str((item.get("first-release-date") or "")[:4]),
                  "type": str(item.get("primary-type") or ""),
-                 "mbid": str(item.get("id") or "")}
+                 "mbid": str(item.get("id") or ""),
+                 "source_url": (f"https://musicbrainz.org/release-group/{item.get('id')}"
+                                if item.get("id") else "")}
                 for item in groups if isinstance(item, dict)
             ]
             if discography:

@@ -120,6 +120,7 @@ def _features(row):
         "year": _integer(row.get("year"), 0, 0, 2100),
         "rating": _number(row.get("rating"), 0, 0, 5),
         "liked": bool(row.get("liked")),
+        "disliked": row.get("liked") == 0,
         "favorite": bool(row.get("favorite")),
         "plays": _integer(row.get("play_count"), 0, 0, 10**9),
         "skips": _integer(row.get("skip_count"), 0, 0, 10**9),
@@ -149,7 +150,7 @@ def _similarity(a, b):
     if a["year"]:
         score += 0.11 * _closeness(a["year"], b["year"], 20)
     score += 0.06 * _closeness(a["rating"], b["rating"], 5)
-    score += 0.05 * (a["liked"] == b["liked"] and a["favorite"] == b["favorite"])
+    score += 0.05 * (a["liked"] and b["liked"] and a["favorite"] == b["favorite"])
     score += 0.06 * _closeness(math.log1p(a["plays"]), math.log1p(b["plays"]), 6)
     if a["duration"] and b["duration"]:
         score += 0.07 * _closeness(a["duration"], b["duration"], 300000)
@@ -307,7 +308,7 @@ def _score(row, features, seed_features, options, now, max_plays, tags):
 
 
 def _allowed(row, features, tags, constraints, excluded):
-    if row["path"] in excluded:
+    if row["path"] in excluded or features["disliked"]:
         return False
     live, cover = _flags(row, tags)
     if constraints["exclude_live"] and live:

@@ -22,7 +22,7 @@ AUDIO_SUFFIXES = {
 PLAYLIST_SUFFIXES = {".m3u", ".m3u8"}
 
 # Canonical names used throughout Cadenza.  Aliases are mapped per tag format below.
-from . import fields as _fields  # noqa: E402  (kept here beside the maps it builds)
+from . import art, fields as _fields  # noqa: E402  (kept here beside the maps it builds)
 
 CANONICAL_FIELDS = tuple(_fields.FIELDS)
 SEARCH_FIELDS = ("title", "artist", "albumartist", "album", "genre", "composer",
@@ -407,7 +407,7 @@ def read_track_info(path, root=None):
         "codec": _codec_for(path, audio),
         "rating": rating,
         "favorite": 0,
-        "has_cover": 0,
+        "has_cover": int(art.has_cover(path, audio)),
         "has_lyrics": int(has_lyrics),
         "disease_flags": "",
         "_relative": relative,

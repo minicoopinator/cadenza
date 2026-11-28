@@ -94,6 +94,7 @@ def test_artist_lookup_is_cached_with_discography_and_sources(monkeypatch, tmp_p
     assert first["facts"]["bio"] == "A short biography."
     assert first["facts"]["wikidata_id"] == "Q42"
     assert [item["title"] for item in first["discography"]] == ["First Album", "Second Album"]
+    assert first["discography"][0]["source_url"] == "https://musicbrainz.org/release-group/group-1"
     assert {source["source"] for source in first["sources"]} >= {
         "MusicBrainz", "Wikipedia", "Wikidata"}
 

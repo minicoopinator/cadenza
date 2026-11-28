@@ -279,10 +279,11 @@ two-player playback (HTML audio and optional mpv), grouped library browsing with
 the shared full-field registry with music/audiobook separation, standalone artist/album/track
 profiles with cached provenance, opt-in metadata with provenance, the deterministic curation studio,
 the Batch Desk with scope insights, the Music Map with sourced edges and playable paths, and the
-external MCP client with agent workflows and audited, undoable writes. Next, in this order:
-
-1. Hardening, then the technical backlog (raw/custom frames, rename, custom regex rules, portable
-   backup format and optional Last.fm/Discogs/AcoustID adapters).
+external MCP client with agent workflows and audited, undoable writes. M10 hardening is in progress:
+cover detection/backfill, compilation credits, explicit dislike, profile layout/links and Music Map
+readability have been fixed; CI, installer smoke tests and the performance report remain. After that,
+the technical backlog covers raw/custom frames, rename, custom regex rules, portable backup format
+and optional Last.fm/Discogs/AcoustID adapters.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

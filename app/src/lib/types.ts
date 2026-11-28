@@ -188,6 +188,9 @@ export interface ArtistDiscographyItem {
   year: string;
   type: string;
   mbid: string;
+  source_url?: string;
+  in_library?: boolean;
+  library_artist?: string;
 }
 
 export interface ArtistMetadata extends AlbumMetadata {
@@ -275,6 +278,8 @@ export interface AlbumProfile {
   kind: "album";
   name: string;
   artist: string;
+  album_artist: string;
+  compilation: boolean;
   facts: Record<string, string>;
   sources: MetadataSource[];
   images: MetadataImage[];
@@ -566,6 +571,7 @@ export interface GraphEdge {
 export interface GraphMode { id: string; label: string }
 export interface GraphSummary {
   nodes: number; edges: number; hidden: number;
+  visible_nodes: number; visible_edges: number;
   sources: Array<{ source: string; count: number }>;
   kinds: Array<{ kind: string; count: number }>;
 }
@@ -577,8 +583,8 @@ export interface GraphDegrees {
   node: string; depth: number; mode: string; counts: Record<string, number>; total: number;
 }
 export interface GraphPath {
-  nodes: string[]; labels?: string[]; edges: GraphEdge[]; hops: number; cost: number;
-  chips: string[]; sources: string[];
+  nodes: string[]; labels?: string[]; disliked_nodes?: boolean[]; edges: GraphEdge[];
+  hops: number; cost: number; chips: string[]; sources: string[];
 }
 export interface GraphPaths {
   from: GraphNode; to: GraphNode; mode: string; paths: GraphPath[];

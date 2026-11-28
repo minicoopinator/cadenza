@@ -1520,7 +1520,7 @@ features.
 | 8 | M7 — Genius-style curation | done |
 | 9 | M6 — Knowledge graph + Music Map | done |
 | 10 | M9 — MCP client + agent workflows | done |
-| 11 | M10 — Hardening and release | **next** |
+| 11 | M10 — Hardening and release | **in progress** |
 | 12 | M11 — Technical backlog | queued |
 
 ### M0 — Freeze the design (done)
@@ -1711,13 +1711,25 @@ graph, cache and playlist writes.
 
 ---
 
-### M10 — Hardening and release (next)
+### M10 — Hardening and release (in progress)
 
 Deliverables: Windows/macOS/Linux CI, large-library regression suite, license/attribution docs,
 installer smoke tests and a performance report.
 
 Acceptance: all tests pass, large-library benchmarks are documented, and there are no known unsafe
 writes or uncited external facts.
+
+**Status (2026-11-28):** first bug-fix pass landed. Cover presence is now read from embedded/folder
+art during scans, with a one-time per-root backfill for catalogs created by older parsers, and the
+Art inspector names the active source. Album profiles and artist profiles match either performer or
+album-artist credit, so `Various Artists` compilations no longer produce empty tracklists;
+compilations are labelled and cached discography rows carry source links plus local album links.
+Explicit dislike is now a catalog-only tri-state across library filters, row/card/player controls,
+profiles and curation; disliked nodes stay visible in the Music Map with badges and remain traversable
+in paths, but are excluded from generated playlists. Map summaries now report traversable counts,
+stale orphan nodes are removed on rebuild, visible nodes keep their connecting edges, and the canvas
+auto-seeds a useful artist after load or rebuild. Remaining M10 work: CI matrix, installer smoke
+tests and the performance report.
 
 ---
 

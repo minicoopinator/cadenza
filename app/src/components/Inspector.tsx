@@ -11,9 +11,9 @@ import { useTrackCovers } from "../lib/covers";
 import { core } from "../lib/core";
 import { useStore, type ActivityStatus, type InspectorTab } from "../lib/store";
 import {
-  type AlbumDetail, type AlbumMetadata, type ArtistMetadata, type FieldDefinition,
-  type FieldRegistry, type LyricsImportTrack, type LyricsInfo, type LyricsMode,
-  type LibraryGroup, type LrclibResult, type Root, type Track,
+  type AlbumDetail, type AlbumMetadata, type ArtistMetadata, type CoverCurrentInfo,
+  type FieldDefinition, type FieldRegistry, type LyricsImportTrack, type LyricsInfo,
+  type LyricsMode, type LibraryGroup, type LrclibResult, type Root, type Track,
 } from "../lib/types";
 import { AlbumMetadataDialog } from "./AlbumMetadataDialog";
 import { LikeButton, RatingStars, formatWhen } from "./LibraryCards";
@@ -579,6 +579,17 @@ function ArtPanel({ tracks, root, onChanged }: PanelProps) {
   const [metaGroup, setMetaGroup] = useState<LibraryGroup | null>(null);
   const [metadata, setMetadata] = useState<AlbumMetadata | null>(null);
   const [metaBusy, setMetaBusy] = useState(false);
+  const [coverInfo, setCoverInfo] = useState<CoverCurrentInfo | null>(null);
+  const firstTrack = tracks[0];
+  const coverRoot = firstTrack?.root_path || root?.path || "";
+  useEffect(() => {
+    let active = true;
+    if (!firstTrack || !coverRoot) { setCoverInfo(null); return; }
+    core.coverCurrent(coverRoot, firstTrack.path)
+      .then((info) => { if (active) setCoverInfo(info); })
+      .catch(() => { if (active) setCoverInfo(null); });
+    return () => { active = false; };
+  }, [firstTrack?.path, coverRoot]);
   const coverTracks = tracks.map((track) => ({
     path: track.path, title: track.title, artist: track.artist, album: track.album,
     relative: track.relative, root_path: track.root_path,
@@ -647,6 +658,22 @@ function ArtPanel({ tracks, root, onChanged }: PanelProps) {
           <div className="grid size-full place-items-center"><Disc3 className="size-10 text-faint" /></div>
         )}
       </div>
+      {coverInfo && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-faint">
+          <span className="rounded-md bg-white/[.06] px-1.5 py-0.5">
+            Active: {coverInfo.source === "embedded" ? "embedded art"
+              : coverInfo.source === "folder" ? `folder art (${coverInfo.folder?.filename ?? "image"})`
+                : "none"}
+          </span>
+          {coverInfo.embedded && <span>Embedded copy available</span>}
+          {coverInfo.folder && coverInfo.source !== "folder" && (
+            <span>Folder file: {coverInfo.folder.filename}</span>
+          )}
+          {coverInfo.active?.width && coverInfo.active?.height && (
+            <span>{coverInfo.active.width} × {coverInfo.active.height}</span>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" icon={<ImagePlus className="size-3.5" />} onClick={() => void picker.pick()}>Choose image</Button>
         <Button size="sm" icon={<Sparkles className="size-3.5" />} disabled={metaBusy} onClick={() => void fetchMetadata()}>Fetch info &amp; art</Button>

@@ -88,6 +88,21 @@ def test_hard_constraints_filter_live_covers_and_years(monkeypatch, tmp_path, li
     assert result["items"][0]["path"] == paths[0]
 
 
+def test_disliked_tracks_are_excluded_from_curation(monkeypatch, tmp_path, library):
+    paths = prepare(monkeypatch, tmp_path, library)
+    params = {"mode": "two_seed", "seed_paths": [paths[0], paths[4]], "length": 8}
+    first = call({"id": 30, "method": "curate_playlist", "params": params},
+                 monkeypatch, tmp_path)[30]["result"]
+    candidate = next(item["path"] for item in first["items"]
+                     if item["path"] not in (paths[0], paths[4]))
+    monkeypatch.setenv("CADENZA_HOME", str(tmp_path / "data"))
+    catalog.Catalog().feedback(candidate, liked=False)
+
+    again = call({"id": 31, "method": "curate_playlist", "params": params},
+                 monkeypatch, tmp_path)[31]["result"]
+    assert candidate not in {item["path"] for item in again["items"]}
+
+
 def test_all_modes_return_explained_drafts(monkeypatch, tmp_path, library):
     paths = prepare(monkeypatch, tmp_path, library)
     for index, mode in enumerate(("artist_radio", "deep_cuts", "forgotten_favorites",

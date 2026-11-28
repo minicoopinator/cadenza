@@ -48,9 +48,10 @@ function FactGrid({ facts }: { facts: Record<string, string> }) {
   );
 }
 
-function TrackList({ tracks, onPlay, onOpen, empty }: {
+function TrackList({ tracks, onPlay, onOpen, onLike, empty }: {
   tracks: Track[]; onPlay: (tracks: Track[]) => void;
   onOpen?: (track: Track) => void; empty?: string;
+  onLike?: (track: Track, liked: boolean | null) => void;
 }) {
   if (!tracks.length) return <p className="text-[11px] text-faint">{empty ?? "Nothing here yet."}</p>;
   return (
@@ -68,6 +69,10 @@ function TrackList({ tracks, onPlay, onOpen, empty }: {
             <div className="truncate text-[10px] text-faint">{track.artist}{track.album ? ` · ${track.album}` : ""}</div>
           </div>
           <span className="shrink-0 text-[10px] tabular-nums text-faint">{formatDuration(track.duration_ms ?? 0)}</span>
+          {onLike && (
+            <LikeButton liked={track.liked} onSet={(value) => onLike(track, value)}
+              label={track.title || track.relative.split("/").pop() || "track"} />
+          )}
         </div>
       ))}
     </div>
@@ -130,11 +135,19 @@ export function ProfilePage() {
     if (track.path) actions.openProfile({ kind: "track", name: track.title || track.relative, path: track.path });
   };
 
-  const setLiked = async (track: Track, liked: boolean) => {
+  const setLiked = async (track: Track, liked: boolean | null) => {
     try {
-      await core.trackFeedback(track.path, { liked });
-      setData((current) => current && current.kind === "track"
-        ? { ...current, track: { ...current.track, liked: liked ? 1 : 0 } } : current);
+      await core.trackFeedback(track.path, liked === null ? { clear_liked: true } : { liked });
+      const value = liked === null ? null : liked ? 1 : 0;
+      const patch = <T extends { path: string; liked: number | null }>(item: T): T =>
+        item.path === track.path ? { ...item, liked: value } : item;
+      setData((current) => {
+        if (!current) return current;
+        if (current.kind === "track") return { ...current, track: patch(current.track) };
+        if (current.kind === "artist") return { ...current, top_tracks: current.top_tracks.map(patch) };
+        return { ...current, tracks: current.tracks.map(patch),
+          local_tracks: current.local_tracks.map(patch) };
+      });
     } catch (error) { toast.error((error as Error).message); }
   };
 
@@ -226,7 +239,7 @@ export function ProfilePage() {
     : profile?.kind === "track" ? "Track" : "Artist";
 
   return (
-    <Glass className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
+    <Glass className="flex h-full min-h-0 w-full flex-col gap-3 overflow-hidden p-4">
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" icon={<ArrowLeft className="size-3.5" />} onClick={closeProfile}>Back</Button>
         <div className="min-w-0">
@@ -288,13 +301,28 @@ export function ProfilePage() {
                   {data.discography.length === 0 ? <p className="text-[11px] text-faint">No cached discography.</p> : (
                     <div className="grid gap-1 sm:grid-cols-2">
                       {data.discography.map((release) => {
-                        const inLibrary = data.albums.some((album) =>
+                        const inLibrary = release.in_library ?? data.albums.some((album) =>
                           album.name.toLowerCase() === release.title.toLowerCase());
+                        const artist = release.library_artist || data.name;
                         return (
                           <div key={`${release.mbid}:${release.title}`}
                             className="flex items-center gap-2 rounded-lg border border-white/[.07] px-2 py-1.5 text-[11px]">
-                            <span className="min-w-0 flex-1 truncate" title={release.title}>{release.title}</span>
+                            {inLibrary ? (
+                              <button type="button" onClick={() => actions.openProfile({
+                                kind: "album", name: release.title, artist,
+                              })} title={`Open ${release.title} profile`}
+                                className="min-w-0 flex-1 cursor-pointer truncate text-left hover:text-accent-hi">
+                                {release.title}
+                              </button>
+                            ) : (
+                              <span className="min-w-0 flex-1 truncate" title={release.title}>{release.title}</span>
+                            )}
                             <span className="text-faint">{release.year || "—"}</span>
+                            {release.source_url && (
+                              <a href={release.source_url} target="_blank" rel="noreferrer"
+                                aria-label={`View ${release.title} source`} title="View source"
+                                className="text-accent-hi hover:underline"><ExternalLink className="size-3" /></a>
+                            )}
                             <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${inLibrary ? "bg-good/15 text-good" : "bg-white/[.07] text-faint"}`}>
                               {inLibrary ? "In library" : "Missing"}
                             </span>
@@ -306,8 +334,9 @@ export function ProfilePage() {
                 </section>
                 <div className="grid gap-3 lg:grid-cols-2">
                   <section className="rounded-xl border border-white/[.08] bg-white/[.02] p-3">
-                    <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Top tracks</h3>
-                    <TrackList tracks={data.top_tracks} onPlay={play} onOpen={openTrack} />
+                    <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Top tracks · local plays</h3>
+                    <TrackList tracks={data.top_tracks} onPlay={play} onOpen={openTrack}
+                      onLike={(track, liked) => void setLiked(track, liked)} />
                   </section>
                   <section className="rounded-xl border border-white/[.08] bg-white/[.02] p-3">
                     <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Related artists</h3>
@@ -369,6 +398,11 @@ export function ProfilePage() {
               <div className="space-y-3">
                 <div className="flex flex-wrap gap-2 rounded-xl border border-white/[.08] bg-white/[.02] p-3 text-[11px]">
                   <span><strong>{data.tracks.length}</strong> tracks</span>
+                  {data.compilation && (
+                    <span className="rounded-full bg-warn/15 px-2 py-0.5 text-warn">
+                      Compilation · {data.album_artist}
+                    </span>
+                  )}
                   {Object.entries(data.health).map(([key, value]) => (
                     <span key={key} className="rounded-full bg-white/[.06] px-2 py-0.5 text-muted">
                       {key.replace("missing_", "No ").replace("_", " ")}: <strong>{value}</strong>
@@ -378,7 +412,8 @@ export function ProfilePage() {
                 </div>
                 <section className="rounded-xl border border-white/[.08] bg-white/[.02] p-3">
                   <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Tracklist</h3>
-                  <TrackList tracks={data.local_tracks} onPlay={play} onOpen={openTrack} />
+                  <TrackList tracks={data.local_tracks} onPlay={play} onOpen={openTrack}
+                    onLike={(track, liked) => void setLiked(track, liked)} />
                 </section>
                 <section className="rounded-xl border border-white/[.08] bg-white/[.02] p-3">
                   <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-faint">Shared fields</h3>
@@ -400,7 +435,9 @@ export function ProfilePage() {
                   <div className="flex items-center gap-2"><RatingStars value={data.track.rating} /></div>
                   <div className="text-[11px] text-muted">{data.track.play_count ?? 0} plays · {data.track.skip_count ?? 0} skips</div>
                   <div className="text-[11px] text-muted">Last played {formatWhen(data.track.last_played_ns)}</div>
-                  <LikeButton liked={data.track.liked} onToggle={() => void setLiked(data.track, !data.track.liked)} />
+                  <LikeButton liked={data.track.liked}
+                    onSet={(liked) => void setLiked(data.track, liked)}
+                    label={data.track.title || data.track.relative.split("/").pop() || "track"} />
                 </section>
               </div>
               <div className="space-y-3">

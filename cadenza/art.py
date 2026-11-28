@@ -183,8 +183,25 @@ def locate_art(root, relative_paths):
     return None
 
 
-def has_cover(path):
-    return bool(chosen_picture(embedded_pictures(path))) or folder_image(Path(path).parent) is not None
+def has_cover(path, audio=None):
+    """True when embedded art or a recognised folder image exists.
+
+    ``audio`` may be an already-open Mutagen file so a scan does not reopen it.
+    """
+    if audio is not None:
+        pictures = [(getattr(picture, "type", 0), picture.data)
+                    for picture in getattr(audio, "pictures", []) or []]
+        tags = getattr(audio, "tags", None)
+        if tags is not None:
+            try:
+                pictures += tag_pictures(tags)
+            except Exception:
+                pass
+        if chosen_picture(pictures) is not None:
+            return True
+    elif chosen_picture(embedded_pictures(path)) is not None:
+        return True
+    return folder_image(Path(path).parent) is not None
 
 
 def image_info(data):

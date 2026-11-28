@@ -15,9 +15,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import operations, tag_io
+from . import art, operations, tag_io
 
 PARSER_VERSION = "cadenza-2"
+# One-time migration marker per root: older scans stored has_cover=0 for every file.
+COVER_PRESENCE_KEY = "cover_presence_v1"
 DEFAULT_DB_NAME = "catalog.sqlite3"
 # Commit periodically during a large scan so an interrupted run keeps its work.
 SCAN_COMMIT_BATCH = 500
@@ -43,13 +45,15 @@ class ScanResult:
     changed: int = 0
     missing: int = 0
     unreadable: int = 0
+    covers_backfilled: int = 0
     seconds: float = 0.0
 
     def as_dict(self):
         return {
             "root_id": self.root_id, "parsed": self.parsed, "reused": self.reused,
             "added": self.added, "changed": self.changed, "missing": self.missing,
-            "unreadable": self.unreadable, "seconds": round(self.seconds, 3),
+            "unreadable": self.unreadable, "covers_backfilled": self.covers_backfilled,
+            "seconds": round(self.seconds, 3),
         }
 
 
@@ -462,6 +466,9 @@ class Catalog:
         existing = {row["path"]: row for row in db.execute(
             "SELECT id, path, size, mtime_ns, ctime_ns, missing FROM files WHERE root_id=?",
             (root["id"],)).fetchall()}
+        marker = f"{COVER_PRESENCE_KEY}:{root['id']}"
+        backfill_covers = db.execute(
+            "SELECT 1 FROM meta WHERE key=?", (marker,)).fetchone() is None
         seen = set()
         parsed = 0
         for path in tag_io.visible_files(root_path):
@@ -484,6 +491,13 @@ class Catalog:
                     and root["parser_version"] == PARSER_VERSION
                     and db.execute("SELECT 1 FROM tracks WHERE file_id=?", (row["id"],)).fetchone()):
                 result.reused += 1
+                if backfill_covers:
+                    stale = db.execute(
+                        "SELECT 1 FROM tracks WHERE file_id=? AND has_cover=0",
+                        (row["id"],)).fetchone()
+                    if stale and art.has_cover(path):
+                        db.execute("UPDATE tracks SET has_cover=1 WHERE file_id=?", (row["id"],))
+                        result.covers_backfilled += 1
                 continue
             try:
                 info = tag_io.read_track_info(path, root=root_path)
@@ -512,6 +526,11 @@ class Catalog:
             db.executemany("UPDATE files SET missing=1 WHERE id=?",
                            [(row["id"],) for path, row in existing.items() if path in missing_set])
             result.missing = len(missing)
+        if backfill_covers:
+            db.execute(
+                "INSERT INTO meta(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (marker, str(now)))
         db.execute("UPDATE roots SET last_scan_ns=?, parser_version=? WHERE id=?",
                    (now, PARSER_VERSION, root["id"]))
         result.seconds = time.monotonic() - started
@@ -549,6 +568,7 @@ class Catalog:
                 "changed": sum(r.changed for r in results),
                 "missing": sum(r.missing for r in results),
                 "unreadable": sum(r.unreadable for r in results),
+                "covers_backfilled": sum(r.covers_backfilled for r in results),
                 "seconds": round(sum(r.seconds for r in results), 3)}
 
     def refresh_paths(self, paths):
@@ -642,6 +662,9 @@ class Catalog:
             if params.get(field):
                 where.append(f"t.{field}=?")
                 values.append(params[field])
+        if params.get("any_artist"):
+            where.append("(t.artist=? OR t.album_artist=?)")
+            values.extend([params["any_artist"], params["any_artist"]])
         if params.get("year_from") is not None:
             where.append("t.year>=?")
             values.append(int(params["year_from"]))
@@ -653,6 +676,8 @@ class Catalog:
                 column = f"COALESCE(t.{field}, 0)" if field == "liked" else f"t.{field}"
                 where.append(f"{column}=?")
                 values.append(int(bool(params[field])))
+        if params.get("disliked") is not None:
+            where.append("t.liked=0" if params["disliked"] else "COALESCE(t.liked, 0)<>0")
         if params.get("rating_min") is not None:
             where.append("t.rating>=?")
             values.append(float(params["rating_min"]))
@@ -860,7 +885,11 @@ class Catalog:
         fine-grained track stepper, so one screen can do both kinds of edit.
         """
         params = dict(params or {})
-        params.update({"artist": artist, "album": album, "page_size": 1000})
+        # A compilation's album artist is a credit, not the performer of every
+        # track, so match either credit instead of filtering only on t.artist.
+        params.pop("artist", None)
+        params.pop("any_artist", None)
+        params.update({"any_artist": artist or None, "album": album, "page_size": 1000})
         clause, values = self._library_where(params)
         with self.connection() as db:
             rows = db.execute(f"""

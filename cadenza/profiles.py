@@ -32,9 +32,10 @@ def _external(kind, name, artist=""):
 
 
 def _local_artist(store, name, params):
-    query = {"artist": name, "page_size": MAX_LOCAL, "sort": "artist", **_kind(params)}
-    return store.query(query)["items"], store.groups(
-        "albums", {"artist": name, "page_size": MAX_LOCAL, **_kind(params)})["items"]
+    query = {"any_artist": name, "page_size": MAX_LOCAL, "sort": "artist", **_kind(params)}
+    albums = store.groups(
+        "albums", {"any_artist": name, "page_size": MAX_LOCAL, "sort": "plays", **_kind(params)})["items"]
+    return store.query(query)["items"], albums
 
 
 def _suggestions(store, name, canonical, tracks):
@@ -113,10 +114,16 @@ def artist_profile(name, params=None):
     external = _external("artist", name)
     facts = external.get("facts", {})
     discography = external.get("discography") or []
-    local_names = {item.get("name", "").casefold() for item in albums}
-    missing = [item for item in discography
-               if str(item.get("title", "")).casefold() not in local_names]
-    top = store.query({"artist": name, "page_size": 10, "sort": "plays",
+    by_name = {str(item.get("name", "")).casefold(): item for item in albums}
+    discography = [dict(item) for item in discography]
+    missing = []
+    for item in discography:
+        local = by_name.get(str(item.get("title", "")).casefold())
+        item["in_library"] = bool(local)
+        item["library_artist"] = (local or {}).get("artist", "")
+        if not item["in_library"]:
+            missing.append(item)
+    top = store.query({"any_artist": name, "page_size": 10, "sort": "plays",
                        **_kind(params)})["items"]
     return {
         "kind": "artist", "name": name,
@@ -139,10 +146,13 @@ def album_profile(artist, album, params=None):
     params = params or {}
     store = catalog.Catalog()
     detail = store.album_detail(artist, album, {"page_size": MAX_LOCAL, **_kind(params)})
-    tracks = store.query({"artist": artist, "album": album, "page_size": MAX_LOCAL,
+    tracks = store.query({"any_artist": artist, "album": album, "page_size": MAX_LOCAL,
                           **_kind(params)})["items"]
     external = _external("album", album, artist)
     facts = external.get("facts", {})
+    credit = next((str(row.get("album_artist") or "") for row in tracks
+                   if row.get("album_artist")), artist)
+    compilation = credit.casefold() in ("various artists", "various", "compilation")
     health = {
         "missing_genre": sum(1 for track in tracks if not track.get("genre")),
         "missing_date": sum(1 for track in tracks if not track.get("year")),
@@ -151,6 +161,7 @@ def album_profile(artist, album, params=None):
     }
     return {
         "kind": "album", "name": album, "artist": artist,
+        "album_artist": credit, "compilation": compilation,
         "facts": facts, "sources": external.get("sources", []),
         "images": external.get("images", []),
         "tracks": detail["tracks"],
