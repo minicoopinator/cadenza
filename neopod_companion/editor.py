@@ -7,12 +7,11 @@ import io
 import json
 import os
 import shutil
-import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import vendor  # noqa: F401
+from . import operations, vendor  # noqa: F401
 from .paths import PathEscape, safe_operation, safe_relative
 import cover_export
 import library_index
@@ -347,15 +346,20 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
     changes = changes or {}
     if not changes:
         raise EditError("no files selected")
+    # Several relative strings can name the same file ("./track.mp3", symlinks, repeated
+    # RPC entries). Edit it once with all requested fields, so one undo restores it fully.
+    merged = {}
     try:
-        checked = [(candidate, safe, fields)
-                   for relative, fields in changes.items()
-                   for candidate, safe in [safe_relative(root, relative, "track")]]
+        for relative, fields in changes.items():
+            candidate, safe = safe_relative(root, relative, "track")
+            entry = merged.setdefault(str(candidate), (candidate, safe, {}))
+            entry[2].update(fields)
     except PathEscape as error:
         raise EditError(str(error)) from error
+    checked = list(merged.values())
     jpeg = prepare_cover(cover, max_side=max_side, square_crop=square_crop) if cover is not None else None
     backup_root = Path(backup_root) if backup_root else default_backup_root()
-    operation = f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}-{uuid.uuid4().hex[:4]}"
+    operation = operations.new_operation()
     backup_dir = backup_root / operation
     result = EditResult(operation, backup=backup_dir)
     manifest = {"root": str(root), "files": [], "created": [], "replaced_covers": []}
@@ -397,7 +401,7 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
                 _write_voice_tags(temp, voice_edits)
             if embeds:
                 _embed_cover(temp, jpeg)
-            _verify(temp, {k: v for k, v in edits.items() if v != ""}, jpeg if embeds else None)
+            _verify(temp, edits, jpeg if embeds else None)
             os.replace(temp, original)
             result.changed.append(relative)
         except Exception as error:
@@ -407,7 +411,7 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
                 temp.unlink()
 
     if jpeg is not None and folder:
-        for directory in dict.fromkeys(Path(r).parent for _, r, _ in checked):
+        for folder_index, directory in enumerate(dict.fromkeys(Path(r).parent for _, r, _ in checked)):
             relative_cover = (directory / FOLDER_COVER).as_posix()
             try:
                 folder_path = root / directory
@@ -416,7 +420,11 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
                               and old.suffix.lower() in (".jpg", ".jpeg", ".png")]
                 saved_covers = []
                 for old in old_covers:
-                    saved = _backup_file(old, backup_dir, f"cover-{len(saved_covers):03d}")
+                    # The counter must be unique across the whole operation, not per album:
+                    # backups from different folders shared cover-000 and undo restored the
+                    # last album's art into every album.
+                    tag = f"cover-{folder_index:03d}-{len(saved_covers):03d}"
+                    saved = _backup_file(old, backup_dir, tag)
                     saved_covers.append((old, saved))
                     manifest["replaced_covers"].append(
                         {"path": (directory / old.name).as_posix(),
@@ -435,7 +443,14 @@ def apply(root, changes=None, cover=None, embed=True, folder=False, backup_root=
                     if temporary.exists():
                         temporary.unlink()
                 for old, _ in saved_covers:
-                    if old != target and old.exists():
+                    if old.name.casefold() == target.name.casefold():
+                        continue
+                    try:
+                        if old.exists() and os.path.samefile(old, target):
+                            continue
+                    except OSError:
+                        pass
+                    if old.exists():
                         old.unlink()
                 manifest["created"].append(relative_cover)
                 result.covers_written.append(relative_cover)
@@ -450,7 +465,8 @@ def list_operations(backup_root=None):
     backup_root = Path(backup_root) if backup_root else default_backup_root()
     if not backup_root.is_dir():
         return []
-    return sorted(p.name for p in backup_root.iterdir() if (p / "manifest.json").exists())
+    return sorted((p.name for p in backup_root.iterdir() if (p / "manifest.json").exists()),
+                  key=operations.operation_sort_key)
 
 
 def undo(operation=None, backup_root=None):

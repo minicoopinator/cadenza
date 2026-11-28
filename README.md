@@ -116,7 +116,9 @@ future firmware).
   version, fingerprint record or cover layout changes, the vendored tools must be updated again).
 - Lyrics, Cleanup and the Tauri-specific parts (native dialogs, drag-drop, window effects) have
   only been exercised in a browser against the real core, not inside the packaged app.
-- Windows and macOS builds haven't been made yet.
+- Windows installers can be produced by the **Windows build** GitHub Actions workflow, but they
+  are not code-signed and have not been smoke-tested on a real Windows machine. macOS builds
+  haven't been made yet.
 - Lyrics and Cleanup have no command-line equivalent yet.
 
 ---
@@ -223,7 +225,7 @@ features.
 ### Verification (before anything else)
 - Run and test as a packaged Tauri app: native dialogs, drag-drop, sidecar start-up.
 - Test against a real SD card and the real DAP Neo, starting from a copy of a real library.
-- Build and sign installers for Windows and macOS.
+- Code-sign the Windows installer, and build and notarize a macOS installer.
 
 ### Library and tag tools
 - **Bulk tag tools:** rename from filename patterns, title-case fixes, genre normalisation,
@@ -262,7 +264,8 @@ features.
 - Settings page (backup location, cache size and clearing, reduce-transparency option).
 - Accessibility pass: focus order, screen-reader labels, high-contrast mode.
 - "Copy diagnostics" and a log viewer for bug reports.
-- CI running tests and Tauri builds on Windows, macOS and Linux.
+- CI running tests and Tauri builds on macOS and Linux (Windows installers are already built by
+  the **Windows build** workflow).
 - Auto-update via Tauri's updater (needs a signing key and a host for releases).
 - Command-line equivalents for Lyrics and Cleanup.
 - Retire the old Qt window.
@@ -298,17 +301,43 @@ python -m neopod_companion undo                 # undo the last edit
 
 ## Installing and building
 
-Requirements: Python 3.10+ with `pillow` and `mutagen`; for the desktop app also Node 20+, Rust
-(stable) and the Tauri system libraries (WebKitGTK on Linux).
+Requirements: Python 3.10+ with `pillow` and `mutagen`; for release builds also `pyinstaller`.
+For the desktop app you also need Node 20+, Rust (stable) and the Tauri system libraries
+(WebKitGTK on Linux, WebView2/MSVC on Windows). Building an MSI additionally needs Windows'
+VBSCRIPT optional feature; the Windows workflow enables it automatically.
+
+From the project root:
 
 ```
-pip install pillow mutagen          # core and command line
-
-cd app && npm install
-npm run tauri dev                   # development: runs `python3 -m neopod_companion serve`
-sh scripts/build-core.sh            # release: freeze the Python core into src-tauri/binaries/
-npm run tauri build                 # installer for this operating system
+pip install pillow mutagen pyinstaller  # core, command line and frozen sidecar
+cd app && npm install && cd ..
+python scripts/build_core.py            # freeze the core into src-tauri/binaries/
+cd app
+npm run tauri dev                       # development: runs `python -m neopod_companion serve` on Windows
+npm run tauri build                     # installer for this operating system
 ```
+
+`scripts/build_core.py` is cross-platform; `scripts/build-core.sh` is a POSIX wrapper, and
+`app/scripts/build-core.sh` delegates to it for older instructions. On Windows PowerShell, from
+the project root:
+
+```powershell
+py -3 -m pip install pillow mutagen pyinstaller
+cd app
+npm install
+npm run tauri dev
+
+# Release installer:
+cd ..
+py -3 scripts/build_core.py
+cd app
+npm run tauri build
+```
+
+The script writes `neopod-core-<rustc-host-triple>.exe` on Windows, which is what Tauri's
+`externalBin` expects. To build without a Windows machine, run the **Windows build** workflow in
+GitHub Actions manually (or push a `v*` tag). It uploads unsigned `.msi` and NSIS `.exe`
+installers as the `DAPSync-windows-x64` artifact.
 
 UI work without Rust: run `npm run bridge` in one terminal and `npm run dev` in another, then
 open http://localhost:1420.
@@ -324,8 +353,9 @@ but is superseded by the Tauri app.
 
 Before calling a build release-ready:
 
-1. Freeze the core for this host with `sh scripts/build-core.sh`, then check the sidecar replies:
-   `printf '{"id":1,"method":"ping","params":{}}\n' | app/src-tauri/binaries/neopod-core-<target-triple> serve`.
+1. Freeze the core for this host with `python scripts/build_core.py` (or `sh scripts/build-core.sh`),
+   then check the sidecar replies:
+   `printf '{"id":1,"method":"ping","params":{}}\n' | app/src-tauri/binaries/neopod-core-<target-triple>[.exe] serve`.
 2. Run the tests and `cd app && npm run typecheck && npm run tauri build`.
 3. On a **copy** of a real library, pick the card root, confirm the file system, build with all
    three outputs, and run **Check**.
@@ -355,7 +385,8 @@ Before calling a build release-ready:
 ## Troubleshooting
 
 - **"Core offline":** the Python core didn't start. In development check Python and
-  `PYTHONPATH`; in a release build, run `scripts/build-core.sh` before `tauri build`.
+  `PYTHONPATH`; in a release build, run `scripts/build_core.py` (or `scripts/build-core.sh`)
+  before `tauri build`.
 - **Player still rescans:** run Check on Build; make sure you Built after your last change and
   didn't edit the card elsewhere afterwards.
 - **Card not detected:** use **Choose** and pick its root folder.

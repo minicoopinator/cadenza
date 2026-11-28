@@ -6,14 +6,13 @@ import json
 import os
 import re
 import shutil
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 
-from . import __version__, editor
+from . import __version__, editor, operations
 from .editor import EditError, EditResult, EMBED_SUFFIXES
 from .paths import PathEscape, safe_relative
 
@@ -157,8 +156,7 @@ def apply_lyrics(root, changes, mode="both", backup_root=None):
         raise EditError("no files selected")
     root = Path(root)
     backup_root = Path(backup_root) if backup_root else editor.default_backup_root()
-    operation = (f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}-"
-                 f"{uuid.uuid4().hex[:4]}")
+    operation = operations.new_operation()
     backup_dir = backup_root / operation
     result = EditResult(operation, backup=backup_dir)
     manifest = {"root": str(root), "files": [], "created": [], "replaced_covers": []}

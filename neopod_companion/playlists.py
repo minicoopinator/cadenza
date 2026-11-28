@@ -2,13 +2,11 @@
 import json
 import os
 import shutil
-import time
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import vendor  # noqa: F401
-from . import editor
+from . import editor, operations
 import library_index
 
 from .core import CompanionError, write_playlist  # noqa: F401  (re-exported)
@@ -45,8 +43,7 @@ def backup_existing(target, backup_root=None, root=None):
     """Back up a playlist being replaced as a normal, undoable editor operation."""
     target = Path(target).resolve()
     backup_root = Path(backup_root) if backup_root else editor.default_backup_root()
-    operation = (f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}-"
-                 f"{uuid.uuid4().hex[:4]}")
+    operation = operations.new_operation()
     backup_dir = backup_root / operation
     (backup_dir / "files").mkdir(parents=True, exist_ok=True)
     saved = backup_dir / "files" / "00000"

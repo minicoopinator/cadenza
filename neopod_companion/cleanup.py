@@ -2,14 +2,12 @@
 folder outside the card and the operation can be undone with editor.undo()."""
 import os
 import shutil
-import time
-import uuid
 from pathlib import Path
 
 from . import vendor  # noqa: F401
 import echo_sync
 import library_index
-from . import editor
+from . import editor, operations
 from .paths import PathEscape, safe_relative
 
 SYSTEM_NAMES = {".ds_store", "thumbs.db", "ehthumbs.db", "desktop.ini", ".directory",
@@ -122,8 +120,7 @@ def remove(root, paths, backup_root=None):
     if not paths:
         raise editor.EditError("nothing selected")
     backup_root = Path(backup_root) if backup_root else editor.default_backup_root()
-    operation = (f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09d}-"
-                 f"{uuid.uuid4().hex[:4]}")
+    operation = operations.new_operation()
     backup_dir = backup_root / operation
     manifest = {"root": str(root), "files": [], "created": [], "replaced_covers": [], "dirs": []}
     removed, skipped, freed = [], {}, 0

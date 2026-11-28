@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const port = Number(process.env.BRIDGE_PORT ?? 8765);
-const python = process.env.PYTHON ?? "python3";
+const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
 const wss = new WebSocketServer({ host: "127.0.0.1", port });
 
 wss.on("connection", (socket) => {

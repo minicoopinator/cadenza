@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 from mutagen.id3 import ID3
 
-from neopod_companion import core, editor
+from neopod_companion import core, editor, operations
 
 
 def make_audio(path, codec_args):
@@ -30,6 +30,40 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_operation_ids_sort_across_second_boundaries(monkeypatch, tmp_path):
+    legacy = ["20261128-235959-999999900-aaaa", "20261129-000000-000000100-bbbb"]
+    assert operations.operation_sort_key(legacy[0]) < operations.operation_sort_key(legacy[1])
+    for name in reversed(legacy):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "manifest.json").write_text("{}", encoding="utf-8")
+    assert editor.list_operations(tmp_path) == legacy
+
+    stamps = iter([1_700_000_000_999_999_900, 1_700_000_001_000_000_100])
+    monkeypatch.setattr(operations.time, "time_ns", lambda: next(stamps))
+    monkeypatch.setattr(operations.time, "strftime", lambda _format: "20261114")
+    assert operations.new_operation() < operations.new_operation()
+
+
+def test_folder_cover_backups_are_unique_per_album(card, home):
+    second = card / "Album2"
+    second.mkdir()
+    make_audio(second / "d.mp3", ["-c:a", "libmp3lame"])
+    first_old = jpeg((200, 30, 40))
+    second_old = jpeg((40, 30, 200))
+    (card / "Album" / "cover.jpg").write_bytes(first_old)
+    (second / "cover.jpg").write_bytes(second_old)
+
+    result = editor.apply(card, {"Album/a.mp3": {}, "Album2/d.mp3": {}},
+                          cover=jpeg((9, 9, 9)), embed=False, folder=True, backup_root=home)
+    assert not result.skipped
+    backups = sorted(p.name for p in (home / result.operation / "files").glob("cover-*"))
+    assert len(backups) == 2 and len(set(backups)) == 2
+    assert editor.undo(backup_root=home) == 2
+    assert (card / "Album" / "cover.jpg").read_bytes() == first_old
+    assert (second / "cover.jpg").read_bytes() == second_old
+
+
 @pytest.fixture
 def card(tmp_path):
     album = tmp_path / "Album"
@@ -37,6 +71,7 @@ def card(tmp_path):
     make_audio(album / "a.mp3", ["-c:a", "libmp3lame"])
     make_audio(album / "b.flac", ["-c:a", "flac"])
     make_audio(album / "c.m4a", ["-c:a", "aac"])
+    make_audio(album / "d.wma", ["-c:a", "wmav2"])
     return tmp_path
 
 
@@ -83,6 +118,19 @@ def test_voice_tag_edit_roundtrips_and_undoes(card, home, name):
     assert editor.read_tags(card, relative)["narrator"] == "Sam Read"
     assert editor.undo(backup_root=home) == 1
     assert digest(path) == before_file
+
+
+def test_wma_voice_tag_roundtrips_to_the_index(card, home):
+    import library_index
+
+    relative = "Album/d.wma"
+    result = editor.apply(card, {relative: {"narrator": "Sam Read", "series": "Deep Space",
+                                             "series_part": "3", "volume": "7"}}, backup_root=home)
+    assert result.changed == [relative] and not result.skipped
+    assert editor.read_tags(card, relative)["narrator"] == "Sam Read"
+    track = library_index.read_track(card, card / relative)
+    assert (track.narrator, track.series, track.series_part, track.volume) == (
+        "Sam Read", "Deep Space", 3, 7)
 
 
 def test_voice_numbers_are_validated(card, home):

@@ -199,8 +199,13 @@ APE_VOICE_KEYS = ("narrator", "composer", "series", "movementname", "mvnm", "ser
                   "seriespart", "mvin", "volume")
 ASF_KEYS = ("Title", "Author", "WM/AlbumArtist", "WM/AlbumTitle", "WM/Genre", "WM/Year",
             "WM/PartOfSet", "WM/TrackNumber")
-ASF_VOICE_KEYS = ("Narrator", "WM/Composer", "Series", "WM/Series", "WM/SeriesPart",
-                  "Series-Part", "Volume", "WM/Volume")
+# (canonical field, ASF attribute). The old code zipped this tuple with itself, so values
+# were stored under ASF names instead of the canonical names track_from_tags() reads.
+ASF_VOICE_FIELDS = (("narrator", "Narrator"), ("narrator", "WM/Composer"),
+                    ("series", "Series"), ("series", "WM/Series"),
+                    ("series-part", "WM/SeriesPart"), ("series-part", "Series-Part"),
+                    ("volume", "Volume"), ("volume", "WM/Volume"))
+ASF_VOICE_KEYS = tuple(key for _field, key in ASF_VOICE_FIELDS)
 VORBIS_FIELDS = FIELDS + VOICE_FIELDS + ("composer", "movementname", "mvnm", "seriespart", "mvin")
 
 
@@ -255,7 +260,10 @@ def ape_values(tags):
 
 def asf_values(tags):
     values = {}
-    for field_name, key in zip(FIELDS + ASF_VOICE_KEYS, ASF_KEYS + ASF_VOICE_KEYS):
+    for field_name, key in zip(FIELDS, ASF_KEYS):
+        if key in tags:
+            values.setdefault(field_name, [str(value) for value in tags[key]])
+    for field_name, key in ASF_VOICE_FIELDS:
         if key in tags:
             values.setdefault(field_name, [str(value) for value in tags[key]])
     return values
