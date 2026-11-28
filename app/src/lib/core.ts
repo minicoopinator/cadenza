@@ -1,11 +1,12 @@
 // One typed door to the Python core. Inside Tauri it goes through the Rust bridge
 // (invoke + events); in a plain browser (dev/testing) through scripts/dev-bridge.mjs.
 import type {
-  BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview, CoverResizeOptions,
-  CoverSource, EditResult, HygieneScan, ImageGenerateOptions, ImageModelResult, LibraryData,
-  LrclibResult, LyricsImportReport, LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState,
-  McpApproval, McpAudit, McpServerConfig, OperationDetail, PlayerStatus, PristineApplyResult,
-  PristineScan, Root, ScanReport, TagRow,
+  AudioDevice, BrowseDirsResult, CatalogPage, CatalogStats, CoverCurrentInfo, CoverPreview,
+  CoverResizeOptions, CoverSource, EditResult, HygieneScan, ImageGenerateOptions,
+  ImageModelResult, LibraryData, LrclibResult, LyricsImportReport, LyricsImportTrack,
+  LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit, McpServerConfig,
+  OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
+  ReplayGainInfo, Root, ScanReport, TagRow,
 } from "./types";
 
 export class CoreError extends Error {
@@ -160,13 +161,41 @@ export const core = {
   trackFeedback: (path: string, signals: { played?: boolean; skipped?: boolean; liked?: boolean | null; favorite?: boolean }) =>
     call<Record<string, unknown>>("track_feedback", { path, ...signals }),
 
-  playerStatus: () => call<PlayerStatus>("player_status", {}),
-  playerPlay: (path: string, start = 0) => call<PlayerStatus>("player_play", { path, start }),
-  playerPause: (paused: boolean) => call<PlayerStatus>("player_pause", { paused }),
-  playerSeek: (seconds: number, absolute = true) => call<PlayerStatus>("player_seek", { seconds, absolute }),
-  playerVolume: (level: number) => call<PlayerStatus>("player_volume", { level }),
-  playerStop: () => call<PlayerStatus>("player_stop", {}),
+  playerStatus: (slot: "main" | "next" = "main") => call<PlayerStatus>("player_status", { slot }),
+  playerConfigure: (settings: {
+    replay_gain: string; replay_gain_preamp: number; replay_gain_fallback: number;
+    replay_gain_clip: boolean; gapless: boolean; output_device: string;
+  }) => call<PlayerStatus>("player_configure", settings),
+  playerPlay: (path: string, start = 0, slot: "main" | "next" = "main", preload = false) =>
+    call<PlayerStatus>("player_play", { path, start, slot, preload }),
+  playerPause: (paused: boolean, slot: "main" | "next" = "main") =>
+    call<PlayerStatus>("player_pause", { paused, slot }),
+  playerSeek: (seconds: number, absolute = true, slot: "main" | "next" = "main") =>
+    call<PlayerStatus>("player_seek", { seconds, absolute, slot }),
+  playerVolume: (level: number, slot: "main" | "next" = "main") =>
+    call<PlayerStatus>("player_volume", { level, slot }),
+  playerStop: (slot: "main" | "next" = "main", all = false) =>
+    call<PlayerStatus>("player_stop", { slot, all }),
+  playerDevices: () => call<PlayerDevices>("player_devices", {}),
+  playerReplayGain: (path: string, mode: string, preamp = 0, fallback = 0, clip = false) =>
+    call<ReplayGainInfo>("player_replaygain", { path, mode, preamp, fallback, clip }),
   playerOpenExternal: (path: string) => call<{ opened: string }>("player_open_external", { path }),
+
+  /** Global media keys are a desktop feature; browser dev uses the Media Session API. */
+  mediaKeys: async (enabled: boolean) => {
+    if (!isTauri) return false;
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("media_keys", { enabled });
+    return true;
+  },
+  browserAudioDevices: async (): Promise<AudioDevice[]> => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return [];
+    const found = await navigator.mediaDevices.enumerateDevices();
+    return found.filter((device) => device.kind === "audiooutput").map((device, index) => ({
+      id: device.deviceId || `default-${index}`,
+      label: device.label || `Output ${index + 1}`,
+    }));
+  },
 
   library: (path: string) => call<LibraryData>("library", { path }),
   savePlaylist: (path: string, name: string, tracks: string[], folder: string, overwrite: boolean) =>

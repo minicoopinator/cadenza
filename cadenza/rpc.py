@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (__version__, ai_art, catalog, cleanup, core, editor, lyrics,
-               mcp_server, playlists, playerctl, pristine)
+               mcp_server, playlists, playerctl, pristine, replaygain)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -452,17 +452,50 @@ def library_path(raw):
     raise RpcError("track is outside the library", "path")
 
 
+def player_deck(params):
+    slot = str(params.get("slot", "main"))
+    if slot not in ("main", "next"):
+        raise RpcError("unknown playback deck", "player")
+    return slot
+
+
 @method()
 def player_status(params, emit):
     """Report mpv availability without starting it. HTML audio is the fallback."""
-    return playerctl.controller().status()
+    return playerctl.controller(player_deck(params)).status()
+
+
+@method()
+def player_configure(params, emit):
+    """Set provider options (ReplayGain, gapless, output device) for all decks."""
+    try:
+        playerctl.configure({key: params[key] for key in (
+            "replay_gain", "replay_gain_preamp", "replay_gain_fallback",
+            "replay_gain_clip", "gapless", "output_device") if key in params})
+    except (TypeError, ValueError) as error:
+        raise RpcError(str(error), "player") from error
+    return playerctl.controller("main").status()
+
+
+@method()
+def player_devices(params, emit):
+    """List audio outputs advertised by mpv, or an empty list when unavailable."""
+    try:
+        return playerctl.controller("main").devices()
+    except playerctl.PlayerError as error:
+        raise RpcError(str(error), "player") from error
 
 
 @method()
 def player_play(params, emit):
     target = library_path(params["path"])
     try:
-        return playerctl.controller().play(target, float(params.get("start", 0)))
+        controller = playerctl.controller(player_deck(params))
+        if params.get("preload"):
+            state = controller.preload(target, float(params.get("start", 0)))
+        else:
+            state = controller.play(target, float(params.get("start", 0)))
+        return state
     except playerctl.PlayerError as error:
         raise RpcError(str(error), "player") from error
 
@@ -470,7 +503,7 @@ def player_play(params, emit):
 @method()
 def player_pause(params, emit):
     try:
-        return playerctl.controller().pause(bool(params.get("paused", True)))
+        return playerctl.controller(player_deck(params)).pause(bool(params.get("paused", True)))
     except playerctl.PlayerError as error:
         raise RpcError(str(error), "player") from error
 
@@ -478,8 +511,8 @@ def player_pause(params, emit):
 @method()
 def player_seek(params, emit):
     try:
-        return playerctl.controller().seek(float(params["seconds"]),
-                                           bool(params.get("absolute", True)))
+        return playerctl.controller(player_deck(params)).seek(
+            float(params["seconds"]), bool(params.get("absolute", True)))
     except (playerctl.PlayerError, KeyError, ValueError) as error:
         raise RpcError(str(error), "player") from error
 
@@ -487,14 +520,33 @@ def player_seek(params, emit):
 @method()
 def player_volume(params, emit):
     try:
-        return playerctl.controller().set_volume(float(params["level"]))
+        return playerctl.controller(player_deck(params)).set_volume(float(params["level"]))
     except (playerctl.PlayerError, KeyError, ValueError) as error:
         raise RpcError(str(error), "player") from error
 
 
 @method()
 def player_stop(params, emit):
-    return playerctl.controller().stop()
+    if params.get("all"):
+        playerctl.stop_all()
+        return playerctl.controller("main").status()
+    return playerctl.controller(player_deck(params)).stop()
+
+
+@method()
+def player_replaygain(params, emit):
+    """Read a local file's ReplayGain tags; never writes to the library."""
+    target = library_path(params["path"])
+    mode = str(params.get("mode", "track"))
+    if mode not in ("off", "track", "album"):
+        raise RpcError("ReplayGain mode must be off, track or album", "player")
+    try:
+        gain = replaygain.gain_db(
+            target, mode, float(params.get("preamp", 0)),
+            float(params.get("fallback", 0)), bool(params.get("clip", False)))
+    except (OSError, ValueError) as error:
+        raise RpcError(str(error), "player") from error
+    return {"gain_db": gain, "linear": 10 ** (gain / 20)}
 
 
 @method()

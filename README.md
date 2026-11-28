@@ -60,6 +60,12 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
   **Settings → Playback engine**; point `CADENZA_MPV` at the executable if it is not on `PATH`.
   mpv only decodes audio: metadata, progress and listening history stay in the catalog. Seeking,
   volume and pause work through the same transport-independent controls.
+- Both providers use two decks, so a track can be prepared while the current one finishes. Enable
+  **Gapless handoff** for a seamless switch or set a **Crossfade** length (0–12 seconds) to overlap
+  them. ReplayGain reads the file's own track/album tags with adjustable preamp, fallback and clip
+  protection; Cadenza never writes these values back to your music. **Output device** lists the
+  sinks exposed by the browser or mpv. **Media keys** maps play/pause, next, previous and stop in
+  the desktop app; browser dev uses the Media Session API instead.
 - Click the artwork or **Open full screen** for an immersive player: large cover art, an ambient
   visualiser, progressive karaoke-style lyrics from local embedded/LRC text, and tabs for the live
   queue and saved playlists. Reorder or remove queue entries, load a saved `.m3u8`, or save the
@@ -179,7 +185,7 @@ Next after M1:
 3. Taste learning and two-seed playlist curation with chart/hotness signals, graph paths and
    smart playlists.
 4. MCP server/client with read-only defaults, explicit approval for writes and an audit log.
-5. Three-degrees/full mind-map views, output-device selection and optional gapless/crossfade playback.
+5. Three-degrees/full mind-map views and the knowledge-graph explorer.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

@@ -215,6 +215,7 @@ export interface PristineApplyResult {
 
 export interface PlayerStatus {
   backend: string;
+  slot?: "main" | "next";
   available: boolean;
   running: boolean;
   playing: boolean;
@@ -222,7 +223,24 @@ export interface PlayerStatus {
   position: number;
   duration: number;
   volume: number;
+  replay_gain?: string;
+  audio_device?: string;
   events: Array<{ event: string; reason?: string }>;
+}
+
+export interface AudioDevice {
+  id: string;
+  label: string;
+}
+
+export interface PlayerDevices {
+  current: string;
+  devices: AudioDevice[];
+}
+
+export interface ReplayGainInfo {
+  gain_db: number;
+  linear: number;
 }
 
 export interface McpApproval {

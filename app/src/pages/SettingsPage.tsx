@@ -1,10 +1,11 @@
 import { Database, ExternalLink, FolderOpen, Headphones, Moon, RotateCcw, Settings, Sun, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { McpPanel } from "../components/McpPanel";
 import { Button, ConfirmDialog, Glass, Switch } from "../components/ui";
 import { core } from "../lib/core";
-import { useStore } from "../lib/store";
+import { useStore, type Settings as SettingsValues } from "../lib/store";
+import type { AudioDevice } from "../lib/types";
 
 export function SettingsPage() {
   const { theme, setTheme, vibrant, setVibrant, settings, setSettings, roots, refreshRoots, refreshStats, refreshHistory } = useStore();
@@ -12,6 +13,8 @@ export function SettingsPage() {
   const [database, setDatabase] = useState("");
   const [removeRoot, setRemoveRoot] = useState<number | null>(null);
   const [nativeAvailable, setNativeAvailable] = useState(false);
+  const [devices, setDevices] = useState<AudioDevice[]>([{ id: "", label: "System default" }]);
+  const patch = (values: Partial<SettingsValues>) => setSettings({ ...settings, ...values });
 
   useEffect(() => {
     void core.ping().then((answer) => setDatabase(answer.database)).catch(() => {});
@@ -19,6 +22,27 @@ export function SettingsPage() {
       .then((state) => setNativeAvailable(state.available))
       .catch(() => setNativeAvailable(false));
   }, []);
+
+  const refreshDevices = useCallback(async (provider: SettingsValues["playback"]) => {
+    const fallback: AudioDevice[] = [{ id: "", label: "System default" }];
+    try {
+      if (provider === "native") {
+        const found = await core.playerDevices();
+        const seen = new Set(["auto"]);
+        setDevices([...fallback, ...found.devices.filter((device) => {
+          if (!device.id || seen.has(device.id)) return false;
+          seen.add(device.id);
+          return true;
+        })]);
+      } else {
+        const found = await core.browserAudioDevices();
+        setDevices([...fallback, ...found.filter((device) => device.id !== "")]);
+      }
+    } catch {
+      setDevices(fallback);
+    }
+  }, []);
+  useEffect(() => { void refreshDevices(settings.playback); }, [settings.playback, refreshDevices]);
 
   const fetchModels = async () => {
     try {
@@ -86,9 +110,81 @@ export function SettingsPage() {
               toast.error("mpv is not installed. Set CADENZA_MPV to its executable and restart the core.");
               return;
             }
-            setSettings({ ...settings, playback: enabled ? "native" : "html" });
+            patch({ playback: enabled ? "native" : "html" });
           }} title="Native mpv provider"
             detail={nativeAvailable ? "mpv found on this machine" : "mpv not found; HTML audio stays active"} />
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-0.5 block text-[11px] text-muted">ReplayGain</span>
+              <select value={settings.replayGain}
+                onChange={(event) => patch({ replayGain: event.target.value as SettingsValues["replayGain"] })}
+                className="w-full rounded-lg border border-white/10 bg-white/[.05] px-2.5 py-1.5 text-[12.5px] outline-none focus:border-accent-hi/60">
+                <option value="off">Off</option>
+                <option value="track">Track gain</option>
+                <option value="album">Album gain</option>
+              </select>
+              <span className="mt-0.5 block text-[10.5px] text-faint">Uses the file's existing tags. Nothing is written to your music.</span>
+            </label>
+            <label className="block">
+              <span className="mb-0.5 block text-[11px] text-muted">Output device</span>
+              <span className="flex gap-2">
+                <select value={settings.outputDevice}
+                  onChange={(event) => patch({ outputDevice: event.target.value })}
+                  className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[.05] px-2.5 py-1.5 text-[12.5px] outline-none focus:border-accent-hi/60">
+                  {devices.map((device) => <option key={device.id || "default"} value={device.id}>{device.label}</option>)}
+                  {settings.outputDevice && !devices.some((device) => device.id === settings.outputDevice) && (
+                    <option value={settings.outputDevice}>{settings.outputDevice}</option>
+                  )}
+                </select>
+                <Button size="sm" onClick={() => void refreshDevices(settings.playback)}>Refresh</Button>
+              </span>
+              <span className="mt-0.5 block text-[10.5px] text-faint">Applies to both providers where the platform allows it.</span>
+            </label>
+          </div>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-0.5 flex justify-between text-[11px] text-muted">
+                <span>Preamp</span><span className="tabular-nums">{settings.replayGainPreamp > 0 ? "+" : ""}{settings.replayGainPreamp} dB</span>
+              </span>
+              <input type="range" min={-12} max={12} step={0.5} value={settings.replayGainPreamp}
+                aria-label="ReplayGain preamp"
+                onChange={(event) => patch({ replayGainPreamp: Number(event.target.value) })}
+                className="player-range w-full" />
+            </label>
+            <label className="block">
+              <span className="mb-0.5 flex justify-between text-[11px] text-muted">
+                <span>Fallback gain</span><span className="tabular-nums">{settings.replayGainFallback > 0 ? "+" : ""}{settings.replayGainFallback} dB</span>
+              </span>
+              <input type="range" min={-12} max={12} step={0.5} value={settings.replayGainFallback}
+                aria-label="ReplayGain fallback"
+                onChange={(event) => patch({ replayGainFallback: Number(event.target.value) })}
+                className="player-range w-full" />
+            </label>
+          </div>
+
+          <div className="mt-2 grid gap-1 sm:grid-cols-2">
+            <Switch checked={settings.gapless} onChange={(gapless) => patch({ gapless })}
+              title="Gapless handoff" detail="Prepare the next track while the current one finishes" />
+            <Switch checked={settings.replayGainClip} onChange={(replayGainClip) => patch({ replayGainClip })}
+              title="Prevent clipping" detail="Lower gain when the declared peak would exceed full scale" />
+          </div>
+
+          <label className="mt-2 block">
+            <span className="mb-0.5 flex justify-between text-[11px] text-muted">
+              <span>Crossfade</span>
+              <span className="tabular-nums">{settings.crossfade ? `${settings.crossfade.toFixed(1)} s` : "Off"}</span>
+            </span>
+            <input type="range" min={0} max={12} step={0.5} value={settings.crossfade}
+              aria-label="Crossfade seconds"
+              onChange={(event) => patch({ crossfade: Number(event.target.value) })}
+              className="player-range w-full" />
+            <span className="mt-0.5 block text-[10.5px] text-faint">Overlap two decks; 0 uses the gapless handoff instead.</span>
+          </label>
+
+          <Switch checked={settings.mediaKeys} onChange={(mediaKeys) => patch({ mediaKeys })}
+            title="Media keys" detail="Play, pause, skip and previous from keyboard or system controls" />
         </section>
 
         <section className="rounded-2xl border border-white/[.08] bg-white/[.025] p-4">

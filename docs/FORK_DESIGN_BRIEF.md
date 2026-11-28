@@ -190,7 +190,7 @@ Avoid adding a second state-management system and avoid a heavy component librar
 
 - Tauri v2.
 - Native dialogs already available.
-- Add media keys/system integration only after the playback backend is chosen.
+- Media keys/system integration is registered after the playback backend is chosen. ✅
 - Windows/macOS/Linux builds via CI.
 
 ---
@@ -487,6 +487,12 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
   immersive view, confirmed cover art and visualiser rendered, exercised the queue and playlist
   tabs, verified local LRC lines rendered with an advancing karaoke fill, paused from the overlay,
   and closed with `Esc`. No console errors were recorded.
+- **Phase 2 playback extras** (2026-11-28): the two-deck engine was smoke-tested in the browser
+  with native mpv. ReplayGain track mode was applied before the first deck started, a 3-second
+  crossfade preloaded the next deck and advanced at completion, and gapless handoff advanced at
+  end of file with crossfade set to zero. Output devices were enumerated from mpv, settings
+  persisted across reloads, and each deck kept exactly one mpv IPC socket under concurrent RPCs.
+  No console errors were recorded.
 
 ---
 
@@ -619,16 +625,15 @@ The player is required for the fork.
 - “Open with system player” fallback.
 - Save the current queue to `.m3u8`.
 
-### Phase 2: serious playback provider (partial)
+### Phase 2: serious playback provider (done)
 
-- Native backend via libmpv landed; libVLC remains deferred. ✅
+- Native backend via mpv IPC landed; libVLC remains deferred. ✅
 - Synced lyrics panel landed in the full-screen player. ✅
-- Gapless playback.
-- ReplayGain support.
-- Media keys.
-- Output device selection.
-- Queue persistence.
-- Crossfade optional.
+- Two-deck transport with gapless handoff and optional 0–12 s crossfade. ✅
+- ReplayGain track/album gain read from local tags with preamp, fallback and clip protection. ✅
+- Media keys via global shortcuts in Tauri and Media Session in the browser. ✅
+- Output device selection from browser sinks or mpv device list. ✅
+- Queue persistence remains deferred; the live queue is in-memory for this milestone.
 
 ### Playback data
 

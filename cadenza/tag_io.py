@@ -61,6 +61,10 @@ ID3_TXXX = {
     "movementname": "series", "mvnm": "series", "series-part": "series_part",
     "seriespart": "series_part", "mvin": "series_part", "volume": "volume",
     "lyrics": "lyrics", "rating": "rating", "mood": "mood", "key": "key",
+    "replaygain_track_gain": "replaygain_track_gain",
+    "replaygain_album_gain": "replaygain_album_gain",
+    "replaygain_track_peak": "replaygain_track_peak",
+    "replaygain_album_peak": "replaygain_album_peak",
 }
 
 # MP4 atom -> canonical field.
@@ -74,6 +78,14 @@ MP4_ATOMS = {
     "volm": "volume", "tmpo": "bpm", "key": "key", "mood": "mood",
     "sortn": "titlesort", "soar": "artistsort", "soaa": "albumsort",
     "soal": "albumartistsort", "rtng": "rating", "cpil": "compilation",
+}
+
+# iTunes-style freeform atoms carry ReplayGain in MP4 files.
+MP4_FREEFORM = {
+    "----:com.apple.itunes:replaygain_track_gain": "replaygain_track_gain",
+    "----:com.apple.itunes:replaygain_album_gain": "replaygain_album_gain",
+    "----:com.apple.itunes:replaygain_track_peak": "replaygain_track_peak",
+    "----:com.apple.itunes:replaygain_album_peak": "replaygain_album_peak",
 }
 
 # Vorbis comment / APE field names are already lowercase-ish.
@@ -97,6 +109,10 @@ GENERIC_ALIASES = {
     "narrator": "narrator", "series": "series", "movementname": "series",
     "mvnm": "series", "series-part": "series_part", "seriespart": "series_part",
     "mvin": "series_part", "volume": "volume", "rating": "rating",
+    "replaygain_track_gain": "replaygain_track_gain",
+    "replaygain_album_gain": "replaygain_album_gain",
+    "replaygain_track_peak": "replaygain_track_peak",
+    "replaygain_album_peak": "replaygain_album_peak",
 }
 
 # ASF uses human-readable attribute names.
@@ -188,6 +204,12 @@ def _mp4_values(tags):
         if atom in tags:
             raw = tags[atom]
             values.setdefault(field, _clean(_mp4_text(v) for v in (raw if isinstance(raw, list) else [raw])))
+    for key in tags.keys():
+        field = MP4_FREEFORM.get(str(key).lower())
+        if not field:
+            continue
+        raw = tags[key]
+        values.setdefault(field, _clean(_mp4_text(v) for v in (raw if isinstance(raw, list) else [raw])))
     return values
 
 

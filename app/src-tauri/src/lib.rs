@@ -9,6 +9,7 @@ use std::{
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_shell::{process::CommandChild, process::CommandEvent, ShellExt};
 use tokio::sync::oneshot;
 
@@ -27,6 +28,7 @@ struct Core {
     generation: AtomicU64,
     running: Mutex<bool>,
     spawn_lock: Mutex<()>,
+    media_keys: Mutex<bool>,
 }
 
 fn fail_generation(pending: &Pending, generation: u64, message: &str) {
@@ -185,6 +187,38 @@ async fn rpc(
 }
 
 #[tauri::command]
+fn media_keys(enabled: bool, app: AppHandle, core: State<'_, Arc<Core>>) -> Result<(), String> {
+    let mut active = core.media_keys.lock().unwrap();
+    if *active == enabled {
+        return Ok(());
+    }
+    let shortcuts = app.global_shortcut();
+    if enabled {
+        let bindings = [
+            ("MediaPlayPause", "toggle"),
+            ("MediaTrackNext", "next"),
+            ("MediaTrackPrev", "previous"),
+            ("MediaStop", "stop"),
+        ];
+        for (key, action) in bindings {
+            let action = action.to_string();
+            if let Err(error) = shortcuts.on_shortcut(key, move |app, _, event| {
+                if event.state == ShortcutState::Pressed {
+                    let _ = app.emit("cadenza-media-key", json!({"action": action}));
+                }
+            }) {
+                let _ = shortcuts.unregister_all();
+                return Err(error.to_string());
+            }
+        }
+    } else if let Err(error) = shortcuts.unregister_all() {
+        return Err(error.to_string());
+    }
+    *active = enabled;
+    Ok(())
+}
+
+#[tauri::command]
 fn window_effect(window: tauri::WebviewWindow) -> String {
     #[cfg(target_os = "windows")]
     {
@@ -219,6 +253,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(core.clone())
         .setup(move |app| {
             if let Err(e) = spawn_core(app.handle(), &core) {
@@ -230,6 +265,7 @@ pub fn run() {
             rpc,
             next_request_id,
             core_running,
+            media_keys,
             window_effect
         ])
         .on_window_event(|window, event| {

@@ -18,12 +18,24 @@ export interface ActivityEntry {
   logs: string[];
 }
 
+export type ReplayGainMode = "off" | "track" | "album";
+
 export interface Settings {
   imageBaseUrl: string;
   imageApiKey: string;
   imageModel: string;
   imagePrompt: string;
   playback: "html" | "native";
+  replayGain: ReplayGainMode;
+  replayGainPreamp: number;
+  replayGainFallback: number;
+  replayGainClip: boolean;
+  gapless: boolean;
+  /** Seconds of overlap; 0 disables crossfade and uses the gapless handoff instead. */
+  crossfade: number;
+  /** HTML setSinkId identifier or mpv audio-device name; empty means system default. */
+  outputDevice: string;
+  mediaKeys: boolean;
 }
 
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -34,18 +46,37 @@ const savedVolume = (() => {
   const value = Number(read("volume") ?? 0.8);
   return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.8;
 })();
+const defaultSettings: Settings = {
+  imageBaseUrl: "", imageApiKey: "", imageModel: "", imagePrompt: "", playback: "html",
+  replayGain: "off", replayGainPreamp: 0, replayGainFallback: 0, replayGainClip: false,
+  gapless: true, crossfade: 0, outputDevice: "", mediaKeys: true,
+};
 const savedSettings: Settings = (() => {
   try {
     const parsed = JSON.parse(read("settings") ?? "{}") as Partial<Settings>;
+    const bounded = (value: unknown, fallback: number) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.max(-12, Math.min(12, number)) : fallback;
+    };
     return {
+      ...defaultSettings,
       imageBaseUrl: parsed.imageBaseUrl ?? "",
       imageApiKey: parsed.imageApiKey ?? "",
       imageModel: parsed.imageModel ?? "",
       imagePrompt: parsed.imagePrompt ?? "",
       playback: parsed.playback === "native" ? "native" : "html",
+      replayGain: ["off", "track", "album"].includes(parsed.replayGain ?? "")
+        ? parsed.replayGain as ReplayGainMode : "off",
+      replayGainPreamp: bounded(parsed.replayGainPreamp, 0),
+      replayGainFallback: bounded(parsed.replayGainFallback, 0),
+      replayGainClip: Boolean(parsed.replayGainClip),
+      gapless: parsed.gapless ?? true,
+      crossfade: Math.max(0, Math.min(12, Number(parsed.crossfade) || 0)),
+      outputDevice: parsed.outputDevice ?? "",
+      mediaKeys: parsed.mediaKeys ?? true,
     };
   } catch {
-    return { imageBaseUrl: "", imageApiKey: "", imageModel: "", imagePrompt: "", playback: "html" };
+    return defaultSettings;
   }
 })();
 
@@ -100,6 +131,7 @@ interface Store {
   cycleRepeat: () => void;
   setCurrentIndex: (index: number) => void;
   setPlaying: (playing: boolean) => void;
+  togglePlaying: () => void;
   setProgress: (position: number, duration: number) => void;
   setVolume: (level: number) => void;
   seek: (seconds: number) => void;
@@ -111,12 +143,19 @@ interface Store {
 }
 
 let activityCounter = 0;
-let audioElement: HTMLAudioElement | null = null;
 
-/** PlayerBar registers its hidden <audio> element so the settings store can drive it. */
-export function registerAudioElement(element: HTMLAudioElement | null) {
-  audioElement = element;
-  if (element) element.volume = useStore.getState().volume;
+export interface AudioDriver {
+  setVolume: (level: number) => void;
+  seek: (seconds: number) => void;
+  setDevice: (deviceId: string) => Promise<void>;
+}
+
+let audioDriver: AudioDriver | null = null;
+
+/** PlayerBar registers its HTML-audio graph so store-level controls can reach it. */
+export function registerAudioDriver(driver: AudioDriver | null) {
+  audioDriver = driver;
+  if (driver) driver.setVolume(useStore.getState().volume);
 }
 
 export const useStore = create<Store>((set, get) => ({
@@ -236,20 +275,23 @@ export const useStore = create<Store>((set, get) => ({
   setCurrentIndex: (currentIndex) => set((state) => ({
     currentIndex, playing: currentIndex >= 0, playToken: state.playToken + 1,
   })),
-  setPlaying: (playing) => set({ playing }),
+  setPlaying: (playing) => set((state) => ({ playing: playing && state.currentIndex >= 0 })),
+  togglePlaying: () => set((state) => ({
+    playing: !state.playing && state.currentIndex >= 0,
+  })),
   setProgress: (position, duration) => set({ position, duration }),
   setVolume: (level) => {
     const volume = Math.max(0, Math.min(1, level));
     write("volume", String(volume));
     set({ volume });
     if (get().settings.playback === "native") void core.playerVolume(volume).catch(() => {});
-    else if (audioElement) audioElement.volume = volume;
+    else audioDriver?.setVolume(volume);
   },
   seek: (seconds) => {
     const target = Math.max(0, seconds);
     set({ position: target });
     if (get().settings.playback === "native") void core.playerSeek(target).catch(() => {});
-    else if (audioElement) audioElement.currentTime = target;
+    else audioDriver?.seek(target);
   },
   setNativeAvailable: (nativeAvailable) => set({ nativeAvailable }),
   setFullscreen: (fullscreen) => set({ fullscreen }),

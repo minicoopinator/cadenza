@@ -8,6 +8,7 @@ import { Sidebar, type PageId } from "./components/Sidebar";
 import { TooltipProvider } from "./components/ui";
 import { core } from "./lib/core";
 import { useStore } from "./lib/store";
+import { useMediaIntegration } from "./lib/useMediaIntegration";
 import { AboutPage } from "./pages/AboutPage";
 import { HygienePage } from "./pages/HygienePage";
 import { LibraryPage } from "./pages/LibraryPage";
@@ -19,6 +20,7 @@ import { TagsPage } from "./pages/TagsPage";
 export default function App() {
   const [page, setPage] = useState<PageId>("library");
   const { setConnected, vibrant, setVibrant, refreshRoots, refreshStats, refreshHistory, theme } = useStore();
+  useMediaIntegration();
 
   useEffect(() => {
     const off = core.onStatus(setConnected);
