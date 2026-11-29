@@ -239,6 +239,10 @@ python -m cadenza tags set /path/to/music "Artist/Album/01 - Song.mp3" --genre R
 python -m cadenza cover set /path/to/music "Artist/Album/01 - Song.mp3" --image art.png --folder
 python -m cadenza undo
 
+python -m cadenza backup export --path catalog-backup.zip
+python -m cadenza backup info catalog-backup.zip
+python -m cadenza backup restore catalog-backup.zip --root-map /old/music=/new/music
+
 python -m cadenza playlist new /path/to/music "Jazz" --genre Jazz
 python -m cadenza playlist validate /path/to/music
 python -m cadenza serve                  # JSON-lines RPC used by the desktop app
@@ -261,8 +265,8 @@ python -m cadenza serve                  # JSON-lines RPC used by the desktop ap
 - **`app/src/` (React + TypeScript)** — typed RPC client, store and pages. No direct filesystem
   access from the UI.
 - **Data directory** — `~/.cadenza` or `$CADENZA_HOME`: `catalog.sqlite3` (WAL), `backups/`
-  (one folder per operation with a manifest), `crash.log`. Backups are never written into a music
-  folder.
+  (one folder per operation with a manifest), `exports/` (portable catalog archives) and
+  `crash.log`. Backups are never written into a music folder.
 
 The registry is the single source of truth: format aliases are generated from it, `tag_values` stores
 every value (including multi-values) for queries and edits, and the UI asks the core for registry
@@ -292,7 +296,10 @@ each rule proposes a value change that is always shown as a read-only diff befor
 through the normal tag editor, with one backup and one undo per batch. Opt-in Last.fm, Discogs and
 AcoustID adapters are off by default: keys are `{env:NAME}` placeholders only, lookups are explicit
 and cached with full provenance, and any tag change is previewed as a diff before an approved write.
-The rest of the backlog covers a portable backup/restore format.
+A portable backup format is now available in Settings and on the CLI: it exports allow-listed catalog
+rows and cached images as a versioned zip, masks any literal secret, previews before an explicit
+restore, supports root remapping and never touches music files. The remaining backlog is a synthetic
+100k-track benchmark and the chart/hotness source policy.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

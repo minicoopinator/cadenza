@@ -17,9 +17,9 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import (__version__, agents, ai_art, catalog, cleanup, core, curator, editor, fields,
-               graph, hygiene, lyrics, mcp_client, mcp_server, metadata, playlists, playerctl,
-               pristine, profiles, replaygain, rename)
+from . import (__version__, agents, ai_art, backup, catalog, cleanup, core, curator, editor,
+               fields, graph, hygiene, lyrics, mcp_client, mcp_server, metadata, playlists,
+               playerctl, pristine, profiles, replaygain, rename)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -1107,6 +1107,46 @@ def mcp_server_remove(params, emit):
 def mcp_config_export(params, emit):
     """Portable server config; placeholders survive, literal secrets never do."""
     return {"servers": mcp_client.export_configs()}
+
+
+@method(heavy=True)
+def backup_export(params, emit):
+    """Explicit, versioned catalog export; secrets are masked before writing."""
+    try:
+        return backup.export(
+            params.get("path"), include_images=params.get("include_images", True),
+            progress=emit)
+    except backup.BackupError as error:
+        raise RpcError(str(error), "error") from error
+
+
+@method()
+def backup_info(params, emit):
+    """Read-only archive preview; nothing is restored until backup_import."""
+    try:
+        return backup.info(params.get("path"))
+    except backup.BackupError as error:
+        raise RpcError(str(error), "missing") from error
+
+
+@method(heavy=True)
+def backup_import(params, emit):
+    """Explicit catalog restore. Library files are never touched."""
+    try:
+        return backup.import_archive(
+            params.get("path"), params.get("root_map"), progress=emit)
+    except backup.BackupError as error:
+        raise RpcError(str(error), "error") from error
+
+
+@method()
+def backup_download(params, emit):
+    """Base64 chunk of an exported archive, bounded for the JSON-lines channel."""
+    try:
+        return backup.download_chunk(
+            params.get("path"), params.get("offset", 0), params.get("length"))
+    except (backup.BackupError, TypeError, ValueError) as error:
+        raise RpcError(str(error), "error") from error
 
 
 @method(heavy=True)

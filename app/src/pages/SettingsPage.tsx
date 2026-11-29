@@ -1,6 +1,7 @@
 import { Database, ExternalLink, FolderOpen, Headphones, Moon, RotateCcw, Settings, Sun, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BackupPanel } from "../components/BackupPanel";
 import { McpPanel } from "../components/McpPanel";
 import { ProviderSettingsPanel } from "../components/ProviderSettingsPanel";
 import { Button, ConfirmDialog, Glass, Switch } from "../components/ui";
@@ -242,6 +243,7 @@ export function SettingsPage() {
 
         <ProviderSettingsPanel />
         <McpPanel />
+        <BackupPanel />
 
         <section className="rounded-2xl border border-white/[.08] bg-white/[.025] p-4">
           <h2 className="mb-2 text-[14px] font-semibold">Data and undo</h2>
@@ -250,7 +252,7 @@ export function SettingsPage() {
             <span className="min-w-0 flex-1 truncate" title={database}>{database || "Catalog not loaded"}</span>
           </div>
           <Button icon={<RotateCcw className="size-4" />} onClick={() => void undoLast()}>Undo last edit</Button>
-          <p className="mt-2 text-[11px] leading-relaxed text-faint">Backups live in the Cadenza data directory, outside your music folders. The activity center lists every undoable batch.</p>
+          <p className="mt-2 text-[11px] leading-relaxed text-faint">Operation backups live in the Cadenza data directory, outside your music folders; the panel above makes a portable catalog backup. The activity center lists every undoable batch.</p>
         </section>
 
         <p className="flex items-center gap-1.5 text-[11px] text-faint">

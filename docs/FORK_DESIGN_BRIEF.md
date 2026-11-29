@@ -1571,7 +1571,8 @@ template-based rename and filename-to-tag parsing landed next with read-only pre
 checks, one backup/undo per batch and in-place catalog path reconciliation. Custom regex rules
 and garbage scoring landed next with a local rule store and read-only diff previews. Optional
 Last.fm/Discogs/AcoustID adapters landed next, off by default with env-only keys, cached provenance
-and preview-before-apply tag mapping. A portable backup format remains in M11.
+and preview-before-apply tag mapping. A portable catalog backup/restore format landed last, with
+secret-safe versioned archives, explicit preview and one transactional restore.
 
 ---
 
@@ -1759,7 +1760,11 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
   dialog, and verified backup/undo writes through the normal tag editor.
 - Synthetic 100k-track benchmark harness.
 - Freeze the chart/hotness source policy (open decision 6).
-- Portable catalog backup/restore format (open decision 9).
+- ~~Portable catalog backup/restore format (open decision 9).~~ **Landed:** `backup.py` exports a
+  versioned zip of allow-listed catalog tables and cached metadata images, masks literal secrets in
+  stored JSON, previews archives without restoring, skips unsafe MCP/provider configs, supports
+  library-root remaps and restores the catalog in one transaction. RPC export/info/import/download,
+  Settings UI and CLI commands are covered by round-trip, tamper and secret-leak tests.
 - ~~Optional Last.fm/Discogs/AcoustID adapters; audio analysis stays off by default.~~ **Landed:**
   `providers.py` adapters are disabled by default, accept only `{env:NAME}` key placeholders, reject
   literal secrets, and cache every attributed result with source URL/fetched time/license. Searches
@@ -1817,9 +1822,12 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
 7. ~~Optional Last.fm/Discogs/AcoustID keys in v1.~~ **Resolved: no, adapters only.** Adapters use
    `{env:NAME}` placeholders only; literal keys are rejected on save.
 8. ~~Audio analysis in v1.~~ **Resolved: optional/off by default.**
-9. App data directory and catalog backup format. **Current implementation:** `~/.cadenza` or
-   `$CADENZA_HOME`, SQLite WAL catalog plus one backup folder per operation with a manifest; a
-   portable backup/restore format is still open.
+9. ~~App data directory and catalog backup format.~~ **Resolved:** `~/.cadenza` or `$CADENZA_HOME`
+   holds the SQLite WAL catalog, one backup folder per operation and, on explicit export, a versioned
+   zip under `exports/`. `backup.py` writes only allow-listed catalog tables as JSON rows plus cached
+   metadata images; secrets in stored JSON are masked and unsafe MCP/provider configs are skipped on
+   restore. Import previews the archive first, replaces the catalog inside one transaction, can remap
+   library roots, and never touches audio files.
 10. Attribution UX details for Wiki/Cover Art images. **Current implementation:** source chips with
     license and attribution on the album metadata preview; full artist-page attribution is still open.
 11. ~~MCP client seam.~~ **Resolved: Python core sidecar via normal RPC, not JS/Tauri process

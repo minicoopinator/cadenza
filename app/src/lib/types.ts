@@ -640,6 +640,38 @@ export interface McpConfigExport {
   }>;
 }
 
+export interface BackupSummary {
+  path: string;
+  size: number;
+  format: string;
+  version: number;
+  created_ns: number;
+  tables: Record<string, number>;
+  images: number;
+  redacted_servers: number;
+  redacted_providers: number;
+}
+
+export interface BackupInfo extends BackupSummary {
+  source_home: string;
+  parser_version: string;
+}
+
+export interface BackupImportResult {
+  tables: Record<string, number>;
+  images: number;
+  skipped: Record<string, number>;
+  root_changes: Record<string, string>;
+  created_ns: number;
+}
+
+export interface BackupChunk {
+  data: string;
+  offset: number;
+  size: number;
+  done: boolean;
+}
+
 export interface AgentOperation {
   id: string;
   created_ns: number;

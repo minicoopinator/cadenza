@@ -13,6 +13,7 @@ import type {
   LibraryGroupPage, LibraryHighlights, LetterCount, LrclibResult, LyricsImportReport,
   LyricsImportTrack, LyricsInfo, LyricsMode, LyricsState, McpApproval, McpAudit,
   McpConfigExport, McpServerOverview, McpToolItem, AgentOperation,
+  BackupChunk, BackupImportResult, BackupInfo, BackupSummary,
   FilenameParseRow, HygieneApplyResult, HygienePreviewResult, HygieneRule, HygieneRuleRow,
   HygieneRuleScan, OperationDetail, PlayerDevices, PlayerStatus, PristineApplyResult, PristineScan,
   RawChange, RawFrameRow, RawPreviewRow, RenameApplyResult, RenamePreviewRow,
@@ -307,6 +308,14 @@ export const core = {
     call<EditResult>("bulk_resize_covers", { path, tracks, max_side }),
   undo: (operation?: string) => call<{ restored: number }>("undo", operation ? { operation } : {}),
   operationHistory: () => call<OperationDetail[]>("operation_history"),
+
+  backupExport: (path?: string, includeImages = true, onProgress?: Progress) =>
+    call<BackupSummary>("backup_export", { path, include_images: includeImages }, onProgress),
+  backupInfo: (path: string) => call<BackupInfo>("backup_info", { path }),
+  backupImport: (path: string, rootMap: Record<string, string> = {}, onProgress?: Progress) =>
+    call<BackupImportResult>("backup_import", { path, root_map: rootMap }, onProgress),
+  backupDownload: (path: string, offset = 0, length?: number) =>
+    call<BackupChunk>("backup_download", { path, offset, ...(length ? { length } : {}) }),
 
   lyricsScan: (path: string) => call<Record<string, LyricsState>>("lyrics_scan", { path }),
   lyricsRead: (path: string, track: string) => call<LyricsInfo>("lyrics_read", { path, track }),

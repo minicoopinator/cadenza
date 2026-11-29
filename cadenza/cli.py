@@ -107,6 +107,52 @@ def cmd_undo(args):
     return 0
 
 
+def cmd_backup_export(args):
+    from . import backup
+    try:
+        result = backup.export(args.path, include_images=not args.no_images)
+    except backup.BackupError as error:
+        print(f"cadenza: {error}", file=sys.stderr)
+        return 2
+    print(f"Wrote {result['path']} ({result['size']} bytes, {result['images']} cached images, "
+          f"{result['redacted_servers'] + result['redacted_providers']} masked configs).")
+    return 0
+
+
+def cmd_backup_info(args):
+    from . import backup
+    try:
+        result = backup.info(args.path)
+    except backup.BackupError as error:
+        print(f"cadenza: {error}", file=sys.stderr)
+        return 2
+    counts = ", ".join(f"{name}={count}" for name, count in result["tables"].items() if count)
+    print(f"{result['path']}: version {result['version']}, {result['size']} bytes, "
+          f"{result['images']} cached images")
+    print(counts or "(empty catalog)")
+    return 0
+
+
+def cmd_backup_restore(args):
+    from . import backup
+    mapping = {}
+    for item in args.root_map:
+        if "=" not in item:
+            print(f"cadenza: root map must be OLD=NEW, got {item!r}", file=sys.stderr)
+            return 2
+        old, new = item.split("=", 1)
+        mapping[old] = new
+    try:
+        result = backup.import_archive(args.path, mapping)
+    except backup.BackupError as error:
+        print(f"cadenza: {error}", file=sys.stderr)
+        return 2
+    restored = sum(count for name, count in result["tables"].items())
+    print(f"Restored {restored} row(s) and {result['images']} cached image(s); "
+          f"skipped {result['skipped']['mcp_servers']} unsafe server config(s).")
+    return 0
+
+
 def cmd_mcp(args):
     try:
         from . import mcp_server
@@ -211,6 +257,21 @@ def parser():
     s = sub.add_parser("undo", help="undo the last tag/cover edit")
     s.add_argument("operation", nargs="?")
     s.set_defaults(func=cmd_undo)
+
+    backup = sub.add_parser("backup", help="portable catalog backup and restore").add_subparsers(
+        dest="action", required=True)
+    s = backup.add_parser("export", help="write a versioned catalog archive")
+    s.add_argument("--path", help="destination .zip (default: CADENZA_HOME/exports/…)")
+    s.add_argument("--no-images", action="store_true", help="omit cached cover images")
+    s.set_defaults(func=cmd_backup_export)
+    s = backup.add_parser("info", help="preview an archive without restoring it")
+    s.add_argument("path")
+    s.set_defaults(func=cmd_backup_info)
+    s = backup.add_parser("restore", help="replace the current catalog from an archive")
+    s.add_argument("path")
+    s.add_argument("--root-map", action="append", default=[], metavar="OLD=NEW",
+                   help="remap a stored library root path (repeatable)")
+    s.set_defaults(func=cmd_backup_restore)
 
     s = sub.add_parser("mcp", help="serve the local read-only MCP server over stdio")
     s.set_defaults(func=cmd_mcp)
