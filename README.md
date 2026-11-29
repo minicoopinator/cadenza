@@ -298,8 +298,9 @@ AcoustID adapters are off by default: keys are `{env:NAME}` placeholders only, l
 and cached with full provenance, and any tag change is previewed as a diff before an approved write.
 A portable backup format is now available in Settings and on the CLI: it exports allow-listed catalog
 rows and cached images as a versioned zip, masks any literal secret, previews before an explicit
-restore, supports root remapping and never touches music files. The remaining backlog is a synthetic
-100k-track benchmark and the chart/hotness source policy.
+restore, supports root remapping and never touches music files. A synthetic 100k-track benchmark
+now measures the path walk, first scan, incremental rescan and paged queries against the M2 targets.
+The remaining backlog is the chart/hotness source policy.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 
@@ -336,6 +337,7 @@ python -m pytest -q
 npm --prefix app run typecheck && npm --prefix app run build
 cargo check --manifest-path app/src-tauri/Cargo.toml   # after scripts/build_core.py
 python scripts/perf_report.py --tracks 200             # see docs/PERFORMANCE.md
+python scripts/perf_report.py --tracks 100000 --generator synthetic --no-graph
 ```
 
 The Python suite generates small MP3 fixtures with `ffmpeg`, Mutagen and Pillow. It includes

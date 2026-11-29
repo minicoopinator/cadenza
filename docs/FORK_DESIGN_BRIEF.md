@@ -478,8 +478,12 @@ Targets are initial product goals and must be benchmarked with a synthetic libra
   full scan ran for the whole 1,800 s tool window and was terminated before it finished. At that
   point the catalog had one root and zero files because a scan committed only after walking the
   entire root. `catalog.SCAN_COMMIT_BATCH` now commits every 500 files so long scans leave
-  resumable progress, and a regression test simulates an interruption mid-scan. A complete
-  wall-clock measurement of this library is still outstanding.
+  resumable progress, and a regression test simulates an interruption mid-scan. The completed
+  full-library scan took 2,137.908 s; see `docs/PERFORMANCE.md`.
+- **Synthetic 100k-track benchmark** (2026-11-29): `scripts/perf_report.py --generator synthetic`
+  hard-linked 2,000 tagged seeds into 100,000 throwaway MP3s. Path walk was 0.79 s, first scan
+  104.6 s, unchanged rescan 1.94 s, sorted query 24.8 ms and FTS 8.0 ms; all four M2 targets
+  passed. The catalog reached 118 MiB with FTS on. Full details are in `docs/PERFORMANCE.md`.
 - **Native playback spike** (2026-11-28): mpv 0.42.0 (conda-forge) controlled over a local UNIX
   JSON IPC socket answered `loadfile`, `get_property(duration/time-pos/volume/pause)`, `seek`,
   `set_property` and `quit`. `cadenza/playerctl.py` uses that path, and a browser smoke test
@@ -1521,7 +1525,7 @@ features.
 | 9 | M6 — Knowledge graph + Music Map | done |
 | 10 | M9 — MCP client + agent workflows | done |
 | 11 | M10 — Hardening and release | done |
-| 12 | M11 — Technical backlog | in progress (raw/custom frames) |
+| 12 | M11 — Technical backlog | in progress (chart/hotness source policy) |
 
 ### M0 — Freeze the design (done)
 
@@ -1547,7 +1551,7 @@ Acceptance:
 - Query stays responsive during large scans and no firmware `.echo` paths remain in the runtime.
 
 **Status (2026-11-28):** landed with the real 48,178-file `/run/media/mat/500GB/Albums` library as
-the UI fixture. The synthetic 100k-track benchmark harness is deferred to M11.
+the UI fixture. The synthetic 100k-track benchmark harness landed in M11; see `docs/PERFORMANCE.md`.
 
 ---
 
@@ -1739,8 +1743,8 @@ stale orphan nodes are removed on rebuild, visible nodes keep their connecting e
 auto-seeds a useful artist after load or rebuild. The CI workflow now runs Python and frontend checks
 on Linux, macOS and Windows; the release workflow builds Linux x64, macOS arm64 and Windows x64
 installers and smoke-tests each frozen sidecar against a throwaway library. `tests/test_large_library.py`
-covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE.md` records both a
-200-track generated benchmark and the 48,178-file real-library baseline.
+covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE.md` records a
+200-track generated benchmark, a synthetic 100k-track run and the 48,178-file real-library baseline.
 
 ---
 
@@ -1758,7 +1762,11 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
   with CRUD RPCs, regex/flag/field validation against the writable registry, a deterministic
   garbage score, read-only scan/preview, stale-value and path-escape guards, an old → new preview
   dialog, and verified backup/undo writes through the normal tag editor.
-- Synthetic 100k-track benchmark harness.
+- ~~Synthetic 100k-track benchmark harness.~~ **Landed:** `scripts/perf_report.py --generator
+  synthetic` hard-links a small set of tagged seeds into 100k throwaway files, measures the core's
+  own path walk, first scan, incremental rescan and paged queries through one `cadenza serve`
+  process, and compares them with the M2 targets. Graph work is opt-in above 10k tracks; CI tests
+  the generator and report output on a small library.
 - Freeze the chart/hotness source policy (open decision 6).
 - ~~Portable catalog backup/restore format (open decision 9).~~ **Landed:** `backup.py` exports a
   versioned zip of allow-listed catalog tables and cached metadata images, masks literal secrets in
@@ -1844,7 +1852,8 @@ Implementation may begin when:
 - This brief is approved.
 - Open decisions above are resolved.
 - M0 choices are recorded in a commit or project board.
-- A benchmark generator is agreed.
+- ~~A benchmark generator is agreed.~~ **Resolved:** `scripts/perf_report.py --generator synthetic`
+  (hard-linked tagged seeds, no audio shipped with the app).
 - A source-attribution policy is written down.
 - The first milestone is limited to M1: catalog foundation.
 
