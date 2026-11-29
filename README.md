@@ -98,8 +98,8 @@ Contents: [Features](#features) · [Getting started](#getting-started) · [Comma
   familiarity/adventure/hotness, then generate a deterministic draft with explanation chips. Hard
   constraints (artist cap, year range, exclude live/covers) hold without any AI; pin, swap, exclude
   and regenerate before playing or saving. The optional prompt parser runs locally and proposes only
-  rules and a name — never file IDs or a track order. "Hotness" uses local recent plays until a chart
-  source policy is chosen.
+  rules and a name — never file IDs or a track order. The frozen hotness policy uses local recent
+  plays only: no chart fetching, scraping or injected chart sources.
 - A bottom player bar queues tracks from the library or a playlist and records plays, skips and
   likes back into the catalog. It has two providers: the platform's HTML audio element (default),
   and an optional native mpv satellite for formats the browser cannot decode. Enable mpv in
@@ -300,7 +300,7 @@ A portable backup format is now available in Settings and on the CLI: it exports
 rows and cached images as a versioned zip, masks any literal secret, previews before an explicit
 restore, supports root remapping and never touches music files. A synthetic 100k-track benchmark
 now measures the path walk, first scan, incremental rescan and paged queries against the M2 targets.
-The remaining backlog is the chart/hotness source policy.
+The chart/hotness policy is frozen to local recent plays, so the M11 technical backlog is complete.
 
 AI suggestions are always proposals; a deterministic engine applies only what the user approves.
 

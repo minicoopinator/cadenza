@@ -1020,7 +1020,7 @@ Inputs:
    - graph neighbors
    - same genre/mood/era
    - high-rated tracks
-   - chart/hotness cache
+   - local recent-play activity from catalog feedback (no chart cache in v1)
 3. Score each candidate:
    - similarity to seed A
    - similarity to seed B
@@ -1053,13 +1053,33 @@ The LLM may not:
 - write tags;
 - decide final track order without deterministic scoring.
 
+### Frozen hotness policy (decision 6)
+
+The only shipped hotness source is local catalog play history: `last_played_ns` and `play_count`
+recorded on each `tracks` row. Curation never fetches chart pages, calls a chart API, scrapes
+a ranking service or applies a remote rank to a draft. External charts are a future opt-in adapter,
+not a default source, and the UI states the policy from the core through `curator_hotness_policy`.
+
+If an external chart adapter is ever added, it must meet all of these conditions:
+
+- explicit user opt-in and legal user-supplied or licensed access; never scraping against ToS;
+- cached rank snapshots with provider, source URL, `fetched_at` and visible freshness;
+- source attribution and licence shown before the rank can influence a draft;
+- no tag writes, no bundled chart data and no silent playlist changes — only an explicit regenerate
+  or user edit may apply it;
+- local recent plays remain the baseline whenever the adapter is off.
+
+`hotness.py` encodes this policy as versioned, machine-readable constants. `curator.curate` rejects
+any caller-supplied `hotness_source` other than `local recent plays`, so a stale cache or an untrusted
+client cannot inject chart ranks into a draft.
+
 ### Other playlist modes
 
 - Artist radio
 - Graph path playlist
 - Deep cuts
 - Forgotten favorites
-- Hot this week but tailored
+- Hot this week but tailored (local recent plays only under the frozen policy)
 - Genre bridge
 - Era map playlist
 - Start-here guide
@@ -1350,7 +1370,7 @@ Interpretation of “free without stupid caps”: core sources should be keyless
 | Wikipedia | Bio/context text | CC BY-SA; API etiquette requires meaningful User-Agent, grouped requests, `maxlag`, caching | Summaries only; source link shown; no silent copying into tags |
 | Wikimedia Commons | Artist images | Per-file licenses; attribution required depending on file | Only import files whose license metadata is recorded and displayed |
 | LRCLIB | Lyrics | Free API, anonymous access, no key required; identified clients get higher allowance; honor 429 and `Retry-After`; sequential 200–500 ms recommended | Cache by track metadata; embedded/sidecar only by user action |
-| Official chart pages / Wikipedia chart pages | Weekly charts/hotness | Varies by source; no universal unrestricted chart API | Adapter model; cache ranks; attribute source; never scrape against ToS |
+| Official chart pages / Wikipedia chart pages | Weekly charts/hotness (future adapter only) | Varies by source; no universal unrestricted chart API | No v1 adapter; any future adapter must be opt-in, cache ranks, attribute source and never scrape against ToS |
 | Local library | Taste/discovery | User-owned | Primary source for preferences and playlists |
 
 ### Optional/user-configured sources
@@ -1361,7 +1381,7 @@ Interpretation of “free without stupid caps”: core sources should be keyless
 | Discogs | Release data/images | API restrictions; optional user token |
 | AcoustID | Audio fingerprint IDs | Requires key; optional |
 | Genius | Metadata/lyrics context | Copyright concerns; do not scrape full lyrics |
-| Streaming-service chart APIs | Hotness | Usually restricted; only if user supplies legal access |
+| Streaming-service chart APIs | Hotness (future adapter only) | Usually restricted; only if user supplies legal access; no v1 integration |
 
 ### Hard rules
 
@@ -1525,7 +1545,7 @@ features.
 | 9 | M6 — Knowledge graph + Music Map | done |
 | 10 | M9 — MCP client + agent workflows | done |
 | 11 | M10 — Hardening and release | done |
-| 12 | M11 — Technical backlog | in progress (chart/hotness source policy) |
+| 12 | M11 — Technical backlog | done |
 
 ### M0 — Freeze the design (done)
 
@@ -1671,8 +1691,9 @@ playlist is editable before save/play.
 
 **Status (2026-11-28):** landed. `curator.py` builds bounded local candidate pools and scores them
 from tags and catalog taste (rating, liked, plays, skips, recency), then selects with deterministic
-MMR. Familiarity/adventure/hotness are bounded weights; hotness uses *local recent plays* only because
-the chart source policy is still open. Hard artist-cap, year-range, exclude-live/exclude-covers and
+MMR. Familiarity/adventure/hotness are bounded weights; the frozen policy keeps hotness on
+*local recent plays* only (decision 6, `hotness.py`). Hard artist-cap, year-range,
+exclude-live/exclude-covers and
 excluded-track filters apply before selection, so they hold without any language model. Seven modes
 (two seeds, artist radio, deep cuts, forgotten favorites, genre bridge, era map, less like this) share
 the engine. Every pick has a score and explanation chips; drafts can be pinned, swapped, excluded and
@@ -1748,7 +1769,7 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
 
 ---
 
-### M11 — Technical backlog (queued)
+### M11 — Technical backlog (done)
 
 - ~~Raw/custom `TXXX`/`WXXX`/freeframe editing.~~ **Landed:** format-aware read, validation,
   read-only preview, verified backup/undo writes, Inspector Custom panel, RPC read/preview/apply and
@@ -1767,7 +1788,9 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
   own path walk, first scan, incremental rescan and paged queries through one `cadenza serve`
   process, and compares them with the M2 targets. Graph work is opt-in above 10k tracks; CI tests
   the generator and report output on a small library.
-- Freeze the chart/hotness source policy (open decision 6).
+- ~~Freeze the chart/hotness source policy (open decision 6).~~ **Landed:** `hotness.py` freezes
+  version 1 to local recent plays, exposes the policy through `curator_hotness_policy`, rejects
+  injected chart sources in `curator.curate`, and shows the core policy in the Curation Studio.
 - ~~Portable catalog backup/restore format (open decision 9).~~ **Landed:** `backup.py` exports a
   versioned zip of allow-listed catalog tables and cached metadata images, masks literal secrets in
   stored JSON, previews archives without restoring, skips unsafe MCP/provider configs, supports
@@ -1826,7 +1849,10 @@ covers scan, rescan, query, groups and graph on 60 tracks, and `docs/PERFORMANCE
    deferred.**
 5. ~~Initial MCP protocol target.~~ **Resolved: local stdio, read-only by default, host identity
    logged but never trusted for authorization.**
-6. Chart/hotness source policy.
+6. ~~Chart/hotness source policy.~~ **Resolved:** local catalog play history only in v1. No chart
+   fetching, scraping, bundled ranks or injected chart sources; future adapters must be opt-in,
+   legally accessed, cached, attributed and read-only. See `hotness.py` and the frozen policy section
+   in the curation design.
 7. ~~Optional Last.fm/Discogs/AcoustID keys in v1.~~ **Resolved: no, adapters only.** Adapters use
    `{env:NAME}` placeholders only; literal keys are rejected on save.
 8. ~~Audio analysis in v1.~~ **Resolved: optional/off by default.**

@@ -3,8 +3,8 @@
 Nothing here asks a network service for tracks, file IDs or an ordering. The only
 optional language input is a *local* rule parser that emits a name and constraints;
 the scorer and MMR selection always decide the final playlist. External "hotness"
-is deliberately not used: the hotness signal is local recent-play activity, since
-the chart source policy is still an open decision in the design brief.
+is deliberately not used: the hotness signal is local recent-play activity, as
+frozen by the chart/hotness source policy in ``hotness.py``.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import re
 import time
 from collections import Counter
 
-from . import catalog
+from . import catalog, hotness
 
 MODES = (
     "two_seed", "artist_radio", "deep_cuts", "forgotten_favorites",
@@ -91,6 +91,11 @@ def normalise_options(params):
                             if str(constraints[key] or "").strip().lstrip("-").isdigit() else None)
     constraints["genre"] = str(constraints.get("genre") or "").strip()[:80]
     constraints["mood"] = str(constraints.get("mood") or "").strip()[:80]
+    if "hotness_source" in params:
+        try:
+            hotness.validate_source(params.get("hotness_source"))
+        except hotness.HotnessError as error:
+            raise CurateError(str(error)) from error
     return {
         "mode": mode,
         "length": _integer(params.get("length"), 24, 1, 200),
@@ -427,7 +432,7 @@ def curate(params, emit=None):
         "total": len(result),
         "options": options,
         "warnings": warnings,
-        "hotness_source": "local recent plays",
+        "hotness_source": hotness.SOURCE,
     }
 
 

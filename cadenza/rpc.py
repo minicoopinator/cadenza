@@ -18,8 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import (__version__, agents, ai_art, backup, catalog, cleanup, core, curator, editor,
-               fields, graph, hygiene, lyrics, mcp_client, mcp_server, metadata, playlists,
-               playerctl, pristine, profiles, replaygain, rename)
+               fields, graph, hygiene, hotness, lyrics, mcp_client, mcp_server, metadata,
+               playlists, playerctl, pristine, profiles, replaygain, rename)
 from .paths import PathEscape
 
 PROTOCOL = 2
@@ -262,6 +262,12 @@ def library_highlights(params, emit):
 def curator_modes(params, emit):
     """Mode labels for the curation studio; no network or catalog access."""
     return {"items": [{"id": mode, "label": label} for mode, label in curator.MODE_LABELS.items()]}
+
+
+@method()
+def curator_hotness_policy(params, emit):
+    """Frozen decision 6: local recent plays only; no external chart source."""
+    return hotness.describe()
 
 
 @method()

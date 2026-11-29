@@ -5,7 +5,7 @@ import type {
   CoverResizeOptions, CoverSource, EditResult, HygieneScan, ImageGenerateOptions,
   ImageModelResult, AlbumMetadata, AlbumDetail, AlbumProfile, ArtistMetadata, ArtistProfile,
   FieldRegistry, ProfileNote, TrackProfile,
-  CurateConstraints, CurateResult, CuratorMode, PromptParse,
+  CurateConstraints, CurateResult, CuratorMode, HotnessPolicy, PromptParse,
   GraphDegrees, GraphExplanation, GraphMode, GraphNeighbors, GraphNode, GraphPathTracks,
   GraphPaths, GraphRebuild, GraphSummary,
   LibraryData, LibraryFolders, LibraryKind, MetadataSource,
@@ -254,6 +254,7 @@ export const core = {
     call<{ file: string; count: number }>("save_playlist", { path, name, tracks, folder, overwrite }),
 
   curatorModes: () => call<{ items: CuratorMode[] }>("curator_modes"),
+  curatorHotnessPolicy: () => call<HotnessPolicy>("curator_hotness_policy"),
   curatorParsePrompt: (prompt: string) => call<PromptParse>("curator_parse_prompt", { prompt }),
   curatePlaylist: (
     params: { mode: string; seed_paths: string[]; length: number; familiarity: number; adventure: number;

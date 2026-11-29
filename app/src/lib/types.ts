@@ -726,6 +726,13 @@ export interface CurateResult {
 
 export interface CuratorMode { id: string; label: string }
 
+export interface HotnessPolicy {
+  version: number; source: string; label: string; summary: string;
+  external_charts_enabled: boolean; network_calls: boolean; scraping_allowed: boolean;
+  opt_in_required: boolean; cache_required: boolean; attribution_required: boolean;
+  tag_writes_allowed: boolean; rules: string[];
+}
+
 export interface PromptParse {
   name: string; constraints: CurateConstraints; length?: number | null;
   notes: string[]; source: string;

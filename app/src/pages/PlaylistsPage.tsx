@@ -12,7 +12,7 @@ import { useStore } from "../lib/store";
 import {
   DEFAULT_CURATE_CONSTRAINTS,
   type CurateChip, type CurateConstraints, type CuratedItem,
-  type CuratorMode, type LibraryData, type PlaylistSummary,
+  type CuratorMode, type HotnessPolicy, type LibraryData, type PlaylistSummary,
 } from "../lib/types";
 
 type TrackRow = LibraryData["tracks"][number];
@@ -45,6 +45,7 @@ export function PlaylistsPage() {
 
   const [tab, setTab] = useState<"manual" | "studio">("manual");
   const [modes, setModes] = useState<CuratorMode[]>([]);
+  const [hotnessPolicy, setHotnessPolicy] = useState<HotnessPolicy | null>(null);
   const [mode, setMode] = useState("two_seed");
   const [seeds, setSeeds] = useState<string[]>([]);
   const [seedSlot, setSeedSlot] = useState<0 | 1>(0);
@@ -81,6 +82,9 @@ export function PlaylistsPage() {
     let active = true;
     core.curatorModes().then((result) => {
       if (active) setModes(result.items);
+    }).catch(() => undefined);
+    core.curatorHotnessPolicy().then((result) => {
+      if (active) setHotnessPolicy(result);
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
@@ -353,7 +357,10 @@ export function PlaylistsPage() {
                 </label>
               ))}
 
-              <div className="-mt-1 text-[10.5px] text-faint">Hotness reflects recent local plays; no chart source is enabled.</div>
+              <div className="-mt-1 text-[10.5px] text-faint"
+                title={hotnessPolicy?.rules.join("\n") ?? "Local recent plays only"}>
+                {hotnessPolicy?.summary ?? "Hotness uses local recent plays; external charts are disabled."}
+              </div>
 
               <div className="grid grid-cols-4 gap-2">
                 <label className="block">

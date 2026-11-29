@@ -4,7 +4,7 @@ from collections import Counter
 
 from mutagen.mp3 import EasyMP3
 
-from cadenza import catalog, rpc
+from cadenza import catalog, hotness, rpc
 
 
 def call(request, monkeypatch, tmp_path):
@@ -45,11 +45,37 @@ def test_two_seed_is_deterministic_explained_and_respects_artist_cap(monkeypatch
     assert all(0 <= item["score"] <= 1 for item in data["items"])
     counts = Counter(item["artist"] for item in data["items"])
     assert max(counts.values()) <= 3
-    assert data["hotness_source"] == "local recent plays"
+    assert data["hotness_source"] == hotness.SOURCE
 
     again = call({"id": 4, "method": "curate_playlist", "params": params},
                  monkeypatch, tmp_path)[4]["result"]
     assert [item["path"] for item in again["items"]] == [item["path"] for item in data["items"]]
+
+
+def test_hotness_policy_is_frozen_and_chart_sources_are_rejected(monkeypatch, tmp_path, library):
+    paths = prepare(monkeypatch, tmp_path, library)
+    policy = call({"id": 20, "method": "curator_hotness_policy", "params": {}},
+                  monkeypatch, tmp_path)[20]
+    assert policy["ok"], policy.get("error")
+    data = policy["result"]
+    assert data["version"] == 1
+    assert data["source"] == hotness.SOURCE == "local recent plays"
+    assert data["external_charts_enabled"] is False
+    assert data["network_calls"] is False
+    assert data["scraping_allowed"] is False
+    assert data["tag_writes_allowed"] is False
+    assert data["opt_in_required"] is True
+    assert data["cache_required"] is True
+    assert data["attribution_required"] is True
+    assert "chart" in " ".join(data["rules"]).lower()
+
+    rejected = call({"id": 21, "method": "curate_playlist", "params": {
+        "mode": "two_seed", "seed_paths": [paths[0], paths[4]], "length": 3,
+        "hotness_source": "weekly-chart",
+    }}, monkeypatch, tmp_path)[21]
+    assert not rejected["ok"]
+    assert rejected["error"]["code"] == "bad"
+    assert "disabled" in rejected["error"]["message"]
 
 
 def test_artist_cap_also_applies_to_seeds(monkeypatch, tmp_path, library):
